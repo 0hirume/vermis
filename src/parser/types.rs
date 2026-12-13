@@ -18,6 +18,32 @@ impl Parser<'_> {
         self.annotation_context(true, false)
     }
 
+    /// Parses a return annotation, where Luau applies a type suffix to a pack of one type and a tail.
+    pub fn return_annotation(&mut self) -> NodeIndex {
+        let start = self.position();
+        let annotation = self.type_argument();
+
+        let NodeKind::TypePack { ref types, .. } = self.node(annotation).kind else {
+            return annotation;
+        };
+
+        let is_suffixable = matches!(
+            &self.lists[types.0.clone()],
+            [first, tail]
+                if !matches!(self.node(first.node).kind, NodeKind::GenericPack { .. } | NodeKind::VariadicType { .. })
+                    && matches!(self.node(tail.node).kind, NodeKind::GenericPack { .. } | NodeKind::VariadicType { .. })
+        ) && matches!(
+            self.current().kind,
+            TokenKind::Symbol(Symbol::QuestionMark | Symbol::Pipe | Symbol::Ampersand)
+        );
+
+        if is_suffixable {
+            self.type_suffix(start, annotation, None)
+        } else {
+            annotation
+        }
+    }
+
     /// Parses generic parameters, permitting defaults when requested.
     pub fn generics(&mut self, defaults: bool) -> NodeIndex {
         let start = self.position();
@@ -478,7 +504,7 @@ impl Parser<'_> {
             );
 
             let returns = if arrow.is_some() {
-                self.type_argument()
+                self.return_annotation()
             } else {
                 self.missing("annotation", self.error("expected function return type"))
             };

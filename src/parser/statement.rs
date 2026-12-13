@@ -721,7 +721,7 @@ impl Parser<'_> {
             }
 
             let colon = self.take();
-            let annotation = self.type_argument();
+            let annotation = self.return_annotation();
 
             Some(self.append_node(start, NodeKind::Returns { colon, annotation }))
         } else {
