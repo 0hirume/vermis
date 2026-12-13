@@ -166,6 +166,39 @@ fn identical_messages_at_distinct_anchors_remain_independent() {
     );
 }
 
+#[test]
+fn scope_diagnostics_follow_name_resolution() {
+    for (source, expected) in [
+        (
+            include_bytes!("../fixtures/diagnostics/scope/constant.luau").as_slice(),
+            [
+                "constants cannot be reassigned",
+                "constants cannot be reassigned",
+            ]
+            .as_slice(),
+        ),
+        (
+            include_bytes!("../fixtures/diagnostics/scope/type.luau").as_slice(),
+            [
+                "type functions cannot reference outer locals",
+                "type functions cannot reference outer locals",
+            ]
+            .as_slice(),
+        ),
+        (
+            include_bytes!("../fixtures/diagnostics/scope/export.luau").as_slice(),
+            [
+                "duplicate export",
+                "only top-level statements can be exported",
+                "exports cannot be combined with a module return",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        assert_eq!(messages(&check(source)), expected);
+    }
+}
+
 fn messages(tree: &Tree<'_>) -> Vec<&'static str> {
     tree.diagnostics
         .iter()

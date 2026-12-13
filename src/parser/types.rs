@@ -1,4 +1,5 @@
 use super::Parser;
+use super::expression::decodes_null;
 use crate::token::{Keyword, Symbol, TokenKind};
 use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, TokenIndex};
 
@@ -693,6 +694,24 @@ impl Parser<'_> {
         } else {
             self.name()
         };
+
+        if property && let NodeKind::String { token } = self.node(key).kind {
+            let token = self.tokens[token.get()];
+            let bytes = token.bytes(self.source);
+
+            let null = if token.kind == TokenKind::QuotedString {
+                decodes_null(bytes) == Some(true)
+            } else {
+                bytes.contains(&0)
+            };
+
+            if null {
+                self.diagnose(Diagnostic {
+                    span: self.node(key).span,
+                    message: "property names cannot contain a NUL character",
+                });
+            }
+        }
 
         let closing = if opening.is_some() {
             self.expect(

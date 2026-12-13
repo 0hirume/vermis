@@ -1,4 +1,7 @@
+mod attributes;
+mod class;
 mod expression;
+mod scope;
 mod state;
 mod statement;
 mod types;

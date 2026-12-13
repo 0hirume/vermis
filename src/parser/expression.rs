@@ -162,7 +162,7 @@ impl Parser<'_> {
                 },
             )
         } else if self.at(TokenKind::Name) {
-            self.name()
+            self.reference()
         } else {
             return Err(self.error("expected expression"));
         };
@@ -437,9 +437,11 @@ impl Parser<'_> {
     fn conditional(&mut self) -> NodeIndex {
         let start = self.position();
         let keyword = self.take();
+        let scope = self.locals.len();
         let condition = self.condition();
         let then = self.expect(TokenKind::Keyword(Keyword::Then), "expected then");
         let truthy = self.expression();
+        self.locals.truncate(scope);
 
         let (else_keyword, falsy) = if self.at(TokenKind::Keyword(Keyword::ElseIf)) {
             let falsy = self.required("conditional expression", |parser| {
@@ -466,93 +468,11 @@ impl Parser<'_> {
         )
     }
 
-    pub(super) fn attributes(&mut self) -> NodeIndex {
-        let start = self.position();
-        let mut attributes = Vec::new();
-
-        while self.at_attributes() {
-            let attribute_start = self.position();
-
-            let node = if self.at(TokenKind::Attribute) {
-                let token = self.take();
-                let name = self.append_node(attribute_start, NodeKind::Name { token });
-
-                self.append_node(
-                    attribute_start,
-                    NodeKind::Attribute {
-                        name,
-                        arguments: None,
-                    },
-                )
-            } else {
-                let opening = self.take();
-                let mut entries = Vec::new();
-
-                loop {
-                    let entry_start = self.position();
-                    let name = self.name();
-
-                    let arguments = if matches!(
-                        self.current().kind,
-                        TokenKind::Symbol(Symbol::LeftParenthesis | Symbol::LeftBrace)
-                            | TokenKind::QuotedString
-                            | TokenKind::RawString
-                    ) {
-                        Some(self.required("arguments", Self::arguments))
-                    } else {
-                        None
-                    };
-
-                    let node =
-                        self.append_node(entry_start, NodeKind::Attribute { name, arguments });
-
-                    let separator = self.consume(TokenKind::Symbol(Symbol::Comma));
-                    entries.push(ListEntry { node, separator });
-
-                    if separator.is_none() {
-                        break;
-                    }
-                }
-
-                let closing = self.expect(
-                    TokenKind::Symbol(Symbol::RightBracket),
-                    "expected closing attributes",
-                );
-
-                let attributes = self.append_list(entries);
-
-                self.append_node(
-                    attribute_start,
-                    NodeKind::AttributeGroup {
-                        opening,
-                        attributes,
-                        closing,
-                    },
-                )
-            };
-
-            attributes.push(ListEntry {
-                node,
-                separator: None,
-            });
-        }
-
-        let attributes = self.append_list(attributes);
-
-        self.append_node(start, NodeKind::Attributes { attributes })
-    }
-
-    pub(super) fn at_attributes(&self) -> bool {
-        matches!(
-            self.current().kind,
-            TokenKind::Attribute | TokenKind::Symbol(Symbol::AttributeOpen)
-        )
-    }
-
     pub(super) fn string(&mut self) -> NodeIndex {
         let start = self.position();
 
-        if self.at(TokenKind::QuotedString) && !has_valid_escapes(self.current().bytes(self.source))
+        if self.at(TokenKind::QuotedString)
+            && decodes_null(self.current().bytes(self.source)).is_none()
         {
             self.diagnose(self.error("malformed string escape"));
         }
@@ -580,7 +500,7 @@ impl Parser<'_> {
                 | TokenKind::InterpolatedStringMiddle
                 | TokenKind::InterpolatedStringEnd
                 | TokenKind::InterpolatedStringSimple => {
-                    if !has_valid_escapes(self.current().bytes(self.source)) {
+                    if decodes_null(self.current().bytes(self.source)).is_none() {
                         self.diagnose(self.error("malformed interpolation escape"));
                     }
 
@@ -690,9 +610,11 @@ fn is_valid_number(bytes: &[u8]) -> bool {
     }
 }
 
-fn has_valid_escapes(bytes: &[u8]) -> bool {
+/// Reports whether a delimited string decodes to contain a NUL byte, or `None` for a malformed escape.
+pub(super) fn decodes_null(bytes: &[u8]) -> Option<bool> {
     let bytes = &bytes[1..bytes.len() - 1];
     let mut cursor = 0;
+    let mut null = false;
 
     while cursor < bytes.len() {
         if bytes[cursor] != b'\\' {
@@ -702,29 +624,26 @@ fn has_valid_escapes(bytes: &[u8]) -> bool {
 
         cursor += 1;
 
-        let Some(escape) = bytes.get(cursor).copied() else {
-            return false;
-        };
-
+        let escape = *bytes.get(cursor)?;
         cursor += 1;
 
         match escape {
-            0 => return false,
+            0 => return None,
 
             b'x' => {
-                if !bytes
-                    .get(cursor..cursor + 2)
-                    .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
-                {
-                    return false;
+                let digits = bytes.get(cursor..cursor + 2)?;
+
+                if !digits.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
                 }
 
+                null |= digits == b"00";
                 cursor += 2;
             }
 
             b'u' => {
                 if bytes.get(cursor) != Some(&b'{') {
-                    return false;
+                    return None;
                 }
 
                 cursor += 1;
@@ -735,17 +654,14 @@ fn has_valid_escapes(bytes: &[u8]) -> bool {
                 }
 
                 if start == cursor || cursor - start > 16 || bytes.get(cursor) != Some(&b'}') {
-                    return false;
+                    return None;
                 }
 
-                let Ok(digits) = str::from_utf8(&bytes[start..cursor]) else {
-                    return false;
-                };
+                let value = u32::from_str_radix(str::from_utf8(&bytes[start..cursor]).ok()?, 16)
+                    .ok()
+                    .filter(|value| *value < 0x0011_0000)?;
 
-                if !u32::from_str_radix(digits, 16).is_ok_and(|value| value < 0x0011_0000) {
-                    return false;
-                }
-
+                null |= value == 0;
                 cursor += 1;
             }
 
@@ -762,13 +678,15 @@ fn has_valid_escapes(bytes: &[u8]) -> bool {
                 }
 
                 if value > 255 {
-                    return false;
+                    return None;
                 }
+
+                null |= value == 0;
             }
 
             _ => {}
         }
     }
 
-    true
+    Some(null)
 }

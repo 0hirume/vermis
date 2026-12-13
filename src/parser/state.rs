@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use super::scope::Local;
 use crate::lexer::Lexer;
 use crate::token::{Keyword, Span, Symbol, Token, TokenKind};
 use crate::tree::{Diagnostic, ListEntry, Node, NodeIndex, NodeKind, NodeList, TokenIndex, Tree};
@@ -14,6 +17,12 @@ pub struct Parser<'source> {
     pub(super) end: usize,
     pub(super) depth: usize,
     pub(super) loop_depth: usize,
+    pub(super) block_depth: usize,
+    pub(super) function_depth: usize,
+    pub(super) type_function_depth: usize,
+    pub(super) locals: Vec<Local<'source>>,
+    pub(super) exports: HashSet<&'source [u8]>,
+    pub(super) module_return: bool,
 }
 
 impl<'source> Parser<'source> {
@@ -34,6 +43,12 @@ impl<'source> Parser<'source> {
             end: 0,
             depth: 0,
             loop_depth: 0,
+            block_depth: 0,
+            function_depth: 0,
+            type_function_depth: 0,
+            locals: Vec::new(),
+            exports: HashSet::new(),
+            module_return: false,
         };
 
         parser.skip_trivia();
@@ -324,6 +339,16 @@ impl<'source> Parser<'source> {
     }
 
     pub(super) fn block(&mut self, stops: &[Keyword]) -> NodeIndex {
+        let scope = self.locals.len();
+        let block = self.unscoped_block(stops);
+        self.locals.truncate(scope);
+
+        block
+    }
+
+    /// Parses a block whose locals stay in scope after it ends.
+    pub(super) fn unscoped_block(&mut self, stops: &[Keyword]) -> NodeIndex {
+        self.block_depth += 1;
         let start = self.position();
         let mut statements = Vec::new();
         let mut terminal = false;
@@ -398,6 +423,7 @@ impl<'source> Parser<'source> {
         }
 
         let statements = self.append_list(statements);
+        self.block_depth -= 1;
 
         self.append_node(start, NodeKind::Block { statements })
     }
