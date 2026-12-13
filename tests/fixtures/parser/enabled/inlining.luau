@@ -1,1 +1,1 @@
-@debugnoinline function identity(value) return value end
+@noinline function identity(value) return value end
