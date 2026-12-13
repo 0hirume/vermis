@@ -681,12 +681,12 @@ fn is_valid_number(bytes: &[u8]) -> bool {
         10
     };
 
-    if radix != 10 {
+    if radix == 10 {
+        text.parse::<f64>().is_ok()
+    } else {
         let digits = &text[2..];
 
         !digits.is_empty() && digits.chars().all(|digit| digit.is_digit(radix))
-    } else {
-        text.parse::<f64>().is_ok()
     }
 }
 
