@@ -17,6 +17,11 @@ include = [
   "/vendor/luau/tests/conformance/*.luau",
 ]
 
+[package.metadata.release]
+pre-release-replacements = [
+  { file = "fuzz/Cargo.lock", search = '(name = "vermis"\nversion = )".*"', replace = '$1"{{version}}"', exactly = 1 },
+]
+
 [lints.clippy]
 all = { level = "deny", priority = -1 }
 cargo = { level = "deny", priority = -1 }
