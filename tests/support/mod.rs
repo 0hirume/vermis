@@ -1,5 +1,6 @@
 //! Shared syntax assertions.
 
+pub(crate) mod oracle;
 mod queries;
 mod validation;
 

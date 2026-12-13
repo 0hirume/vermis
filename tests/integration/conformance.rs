@@ -9,7 +9,7 @@ use crate::support::check;
 
 #[test]
 fn upstream_programs() {
-    let directory = Path::new("vendor/luau/tests/conformance");
+    let directory = Path::new("vendor/oracle/reference/sources/conformance");
 
     let mut files: Vec<_> = fs::read_dir(directory)
         .expect("pinned Luau corpus is required")

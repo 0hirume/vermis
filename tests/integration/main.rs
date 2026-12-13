@@ -8,6 +8,7 @@ mod diagnostics;
 mod emitter;
 mod keywords;
 mod lexer;
+mod oracle;
 mod parser;
 mod recovery;
 mod statements;

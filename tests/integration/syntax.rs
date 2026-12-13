@@ -397,7 +397,8 @@ fn every_kind_has_named_fields() {
 
 #[test]
 fn corpus_and_recovery() {
-    for entry in fs::read_dir("vendor/luau/tests/conformance").expect("expected pinned Luau corpus")
+    for entry in fs::read_dir("vendor/oracle/reference/sources/conformance")
+        .expect("expected pinned Luau corpus")
     {
         let path = entry.expect("expected corpus entry").path();
 

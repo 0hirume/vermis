@@ -11,10 +11,7 @@ include = [
   "/README.md",
   "/src",
   "/tests",
-  "/vendor/luau/LICENSE.txt",
-  "/vendor/luau/lua_LICENSE.txt",
-  "/vendor/luau/tests/conformance/*.lua",
-  "/vendor/luau/tests/conformance/*.luau",
+  "/vendor/oracle/reference",
 ]
 
 [package.metadata.release]
