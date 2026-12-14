@@ -9,7 +9,7 @@ const ATTRIBUTES: &[&[u8]] = &[b"checked", b"native", b"deprecated", b"noinline"
 impl<'source> Parser<'source> {
     pub(super) fn attributes(&mut self) -> NodeIndex {
         let start = self.position();
-        let mut attributes = Vec::new();
+        let mark = self.pending.len();
         let mut seen = Vec::new();
 
         while self.at_attributes() {
@@ -32,42 +32,34 @@ impl<'source> Parser<'source> {
                 node
             } else {
                 let opening = self.take();
-                let mut entries = Vec::new();
 
-                loop {
-                    let entry_start = self.position();
-                    let name = self.name();
+                let attributes = self.separated(Symbol::Comma, |parser| {
+                    let entry_start = parser.position();
+                    let name = parser.name();
 
                     let arguments = if matches!(
-                        self.current().kind,
+                        parser.current().kind,
                         TokenKind::Symbol(Symbol::LeftParenthesis | Symbol::LeftBrace)
                             | TokenKind::QuotedString
                             | TokenKind::RawString
                     ) {
-                        Some(self.required("arguments", Self::arguments))
+                        Some(parser.required("arguments", Self::arguments))
                     } else {
                         None
                     };
 
                     let node =
-                        self.append_node(entry_start, NodeKind::Attribute { name, arguments });
+                        parser.append_node(entry_start, NodeKind::Attribute { name, arguments });
 
-                    self.validate_attribute(node, &mut seen);
+                    parser.validate_attribute(node, &mut seen);
 
-                    let separator = self.consume(TokenKind::Symbol(Symbol::Comma));
-                    entries.push(ListEntry { node, separator });
-
-                    if separator.is_none() {
-                        break;
-                    }
-                }
+                    node
+                });
 
                 let closing = self.expect(
                     TokenKind::Symbol(Symbol::RightBracket),
                     "expected closing attributes",
                 );
-
-                let attributes = self.append_list(entries);
 
                 self.append_node(
                     attribute_start,
@@ -79,13 +71,13 @@ impl<'source> Parser<'source> {
                 )
             };
 
-            attributes.push(ListEntry {
+            self.pending.push(ListEntry {
                 node,
                 separator: None,
             });
         }
 
-        let attributes = self.append_list(attributes);
+        let attributes = self.finish_list(mark);
 
         self.append_node(start, NodeKind::Attributes { attributes })
     }

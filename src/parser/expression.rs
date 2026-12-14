@@ -275,19 +275,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn expressions(&mut self) -> NodeList {
-        let mut values = Vec::new();
-
-        loop {
-            let node = self.expression();
-            let separator = self.consume(TokenKind::Symbol(Symbol::Comma));
-            values.push(ListEntry { node, separator });
-
-            if separator.is_none() {
-                break;
-            }
-        }
-
-        self.append_list(values)
+        self.separated(Symbol::Comma, Self::expression)
     }
 
     pub(super) fn arguments(&mut self) -> Result<NodeIndex, Diagnostic> {
@@ -354,7 +342,7 @@ impl Parser<'_> {
     fn table(&mut self) -> NodeIndex {
         let start = self.position();
         let opening = self.take();
-        let mut fields = Vec::new();
+        let mark = self.pending.len();
 
         while !self.at(TokenKind::Symbol(Symbol::RightBrace)) && !self.at(TokenKind::EndOfFile) {
             let field_start = self.position();
@@ -402,7 +390,7 @@ impl Parser<'_> {
                 .consume(TokenKind::Symbol(Symbol::Comma))
                 .or_else(|| self.consume(TokenKind::Symbol(Symbol::Semicolon)));
 
-            fields.push(ListEntry { node, separator });
+            self.pending.push(ListEntry { node, separator });
 
             if self.position() == field_start {
                 break;
@@ -422,7 +410,7 @@ impl Parser<'_> {
             "expected closing table",
         );
 
-        let fields = self.append_list(fields);
+        let fields = self.finish_list(mark);
 
         self.append_node(
             start,
@@ -484,7 +472,7 @@ impl Parser<'_> {
 
     fn interpolation(&mut self) -> NodeIndex {
         let start = self.position();
-        let mut segments = Vec::new();
+        let mark = self.pending.len();
 
         loop {
             let segment_start = self.position();
@@ -522,7 +510,7 @@ impl Parser<'_> {
                         self.error("expected interpolation segment"),
                     );
 
-                    segments.push(ListEntry {
+                    self.pending.push(ListEntry {
                         node,
                         separator: None,
                     });
@@ -531,7 +519,7 @@ impl Parser<'_> {
                 }
             };
 
-            segments.push(ListEntry {
+            self.pending.push(ListEntry {
                 node,
                 separator: None,
             });
@@ -542,13 +530,13 @@ impl Parser<'_> {
 
             let node = self.expression();
 
-            segments.push(ListEntry {
+            self.pending.push(ListEntry {
                 node,
                 separator: None,
             });
         }
 
-        let segments = self.append_list(segments);
+        let segments = self.finish_list(mark);
 
         self.append_node(start, NodeKind::Interpolation { segments })
     }

@@ -101,24 +101,22 @@ impl<'source> Parser<'source> {
             None
         };
 
-        let mut members = Vec::new();
+        let mark = self.pending.len();
         let mut seen = Members::default();
         let mut indexed = false;
 
         while !self.at_block_end() {
             let member_start = self.position();
-            let node_count = self.nodes.len();
-            let list_count = self.lists.len();
+            let checkpoint = self.checkpoint();
 
             let node = match self.nested(|parser| parser.class_member(external)) {
                 Ok(node) => node,
 
                 Err(diagnostic) => {
-                    self.nodes.truncate(node_count);
-                    self.lists.truncate(list_count);
+                    self.rollback(checkpoint);
                     let node = self.missing_at(member_start, "class member", diagnostic);
 
-                    members.push(ListEntry {
+                    self.pending.push(ListEntry {
                         node,
                         separator: None,
                     });
@@ -151,13 +149,13 @@ impl<'source> Parser<'source> {
             }
 
             let separator = self.consume(TokenKind::Symbol(Symbol::Semicolon));
-            members.push(ListEntry { node, separator });
+            self.pending.push(ListEntry { node, separator });
 
             if self.position() == member_start {
                 let token = self.take();
                 let node = self.append_node(token, NodeKind::Error);
 
-                members.push(ListEntry {
+                self.pending.push(ListEntry {
                     node,
                     separator: None,
                 });
@@ -179,7 +177,7 @@ impl<'source> Parser<'source> {
         }
 
         let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
-        let members = self.append_list(members);
+        let members = self.finish_list(mark);
 
         self.append_node(
             start,

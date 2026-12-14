@@ -53,55 +53,56 @@ impl Parser<'_> {
             return self.missing("generics", self.error("expected generics"));
         };
 
-        let mut parameters = Vec::new();
         let mut packs = false;
         let mut defaulted = false;
 
-        loop {
-            let parameter_start = self.position();
-            let name = self.name();
-            let ellipsis = self.consume(TokenKind::Symbol(Symbol::Ellipsis));
+        let parameters = self.separated(Symbol::Comma, |parser| {
+            let parameter_start = parser.position();
+            let name = parser.name();
+            let ellipsis = parser.consume(TokenKind::Symbol(Symbol::Ellipsis));
 
             if packs && ellipsis.is_none() {
-                self.diagnose(self.error("type parameters must precede packs"));
+                parser.diagnose(parser.error("type parameters must precede packs"));
             }
 
             packs |= ellipsis.is_some();
-            let assignment = self.consume(TokenKind::Symbol(Symbol::Assignment));
+            let assignment = parser.consume(TokenKind::Symbol(Symbol::Assignment));
 
             let default = if assignment.is_some() {
                 if !defaults {
-                    self.diagnose(self.error("generic defaults are only allowed in type aliases"));
+                    parser.diagnose(
+                        parser.error("generic defaults are only allowed in type aliases"),
+                    );
                 }
 
                 defaulted = true;
 
                 let default = if ellipsis.is_some() {
-                    self.type_argument()
+                    parser.type_argument()
                 } else {
-                    self.annotation()
+                    parser.annotation()
                 };
 
                 if ellipsis.is_some()
                     && !matches!(
-                        self.node(default).kind,
+                        parser.node(default).kind,
                         NodeKind::TypePack { .. }
                             | NodeKind::GenericPack { .. }
                             | NodeKind::VariadicType { .. }
                             | NodeKind::Missing { .. }
                     )
                 {
-                    self.diagnose(self.error("expected type pack default"));
+                    parser.diagnose(parser.error("expected type pack default"));
                 }
 
                 Some(default)
             } else if defaulted {
-                Some(self.missing("generic default", self.error("expected generic default")))
+                Some(parser.missing("generic default", parser.error("expected generic default")))
             } else {
                 None
             };
 
-            let node = self.append_node(
+            parser.append_node(
                 parameter_start,
                 NodeKind::Generic {
                     name,
@@ -109,22 +110,13 @@ impl Parser<'_> {
                     assignment,
                     default,
                 },
-            );
-
-            let separator = self.consume(TokenKind::Symbol(Symbol::Comma));
-            parameters.push(ListEntry { node, separator });
-
-            if separator.is_none() {
-                break;
-            }
-        }
+            )
+        });
 
         let closing = self.expect(
             TokenKind::Symbol(Symbol::GreaterThan),
             "expected closing generics",
         );
-
-        let parameters = self.append_list(parameters);
 
         self.append_node(
             start,
@@ -400,26 +392,17 @@ impl Parser<'_> {
     pub(super) fn type_arguments(&mut self) -> NodeIndex {
         let start = self.position();
         let opening = self.take();
-        let mut arguments = Vec::new();
 
-        if !self.at(TokenKind::Symbol(Symbol::GreaterThan)) {
-            loop {
-                let node = self.type_argument();
-                let separator = self.consume(TokenKind::Symbol(Symbol::Comma));
-                arguments.push(ListEntry { node, separator });
-
-                if separator.is_none() {
-                    break;
-                }
-            }
-        }
+        let arguments = if self.at(TokenKind::Symbol(Symbol::GreaterThan)) {
+            self.append_list([])
+        } else {
+            self.separated(Symbol::Comma, Self::type_argument)
+        };
 
         let closing = self.expect(
             TokenKind::Symbol(Symbol::GreaterThan),
             "expected closing type arguments",
         );
-
-        let arguments = self.append_list(arguments);
 
         self.append_node(
             start,
@@ -467,18 +450,22 @@ impl Parser<'_> {
             "expected type parameters",
         );
 
-        let (entries, named) = self.type_parameters();
+        let mark = self.pending.len();
+        let named = self.type_parameters();
 
         let closing = self.expect(
             TokenKind::Symbol(Symbol::RightParenthesis),
             "expected closing type parameters",
         );
 
-        let single = entries.len() == 1
-            && !matches!(
-                self.node(entries[0].node).kind,
+        let single = match self.pending[mark..] {
+            [entry] => !matches!(
+                self.node(entry.node).kind,
                 NodeKind::GenericPack { .. } | NodeKind::VariadicType { .. }
-            );
+            ),
+
+            _ => false,
+        };
 
         let function = self.at(TokenKind::Symbol(Symbol::Arrow))
             || attributes.is_some()
@@ -488,7 +475,7 @@ impl Parser<'_> {
             || (!allow_pack && !single);
 
         if function {
-            let parameters = self.append_list(entries);
+            let parameters = self.finish_list(mark);
 
             let parameters = self.append_node(
                 parameter_start,
@@ -529,7 +516,7 @@ impl Parser<'_> {
                     TokenKind::Symbol(Symbol::QuestionMark | Symbol::Pipe | Symbol::Ampersand)
                 ))
         {
-            let types = self.append_list(entries);
+            let types = self.finish_list(mark);
 
             self.append_node(
                 start,
@@ -540,19 +527,22 @@ impl Parser<'_> {
                 },
             )
         } else {
+            let annotation = self.pending[mark].node;
+            self.pending.truncate(mark);
+
             self.append_node(
                 start,
                 NodeKind::TypeGroup {
                     opening: opening.expect("group has an opening parenthesis"),
-                    annotation: entries[0].node,
+                    annotation,
                     closing,
                 },
             )
         }
     }
 
-    fn type_parameters(&mut self) -> (Vec<ListEntry>, bool) {
-        let mut entries = Vec::new();
+    /// Pushes function type parameters onto the pending list stack, reporting whether any is named.
+    fn type_parameters(&mut self) -> bool {
         let mut named = false;
 
         if !self.at(TokenKind::Symbol(Symbol::RightParenthesis)) {
@@ -588,7 +578,7 @@ impl Parser<'_> {
                     self.consume(TokenKind::Symbol(Symbol::Comma))
                 };
 
-                entries.push(ListEntry { node, separator });
+                self.pending.push(ListEntry { node, separator });
 
                 if separator.is_none() {
                     break;
@@ -596,7 +586,7 @@ impl Parser<'_> {
             }
         }
 
-        (entries, named)
+        named
     }
 
     fn access(&mut self) -> Option<TokenIndex> {
@@ -612,7 +602,7 @@ impl Parser<'_> {
     fn type_table(&mut self, declaration: bool) -> NodeIndex {
         let start = self.position();
         let opening = self.take();
-        let mut fields = Vec::new();
+        let mark = self.pending.len();
         let mut table_access = None;
         let mut element = None;
         let mut indexed = false;
@@ -621,7 +611,7 @@ impl Parser<'_> {
             let field_start = self.position();
             let access = self.access();
 
-            if fields.is_empty()
+            if self.pending.len() == mark
                 && !self.at(TokenKind::Symbol(Symbol::LeftBracket))
                 && !(self.at(TokenKind::Name)
                     && self.lookahead() == TokenKind::Symbol(Symbol::Colon))
@@ -648,7 +638,7 @@ impl Parser<'_> {
                 .consume(TokenKind::Symbol(Symbol::Comma))
                 .or_else(|| self.consume(TokenKind::Symbol(Symbol::Semicolon)));
 
-            fields.push(ListEntry { node, separator });
+            self.pending.push(ListEntry { node, separator });
 
             if separator.is_none() || self.position() == field_start {
                 break;
@@ -660,7 +650,7 @@ impl Parser<'_> {
             "expected closing table type",
         );
 
-        let fields = self.append_list(fields);
+        let fields = self.finish_list(mark);
 
         self.append_node(
             start,

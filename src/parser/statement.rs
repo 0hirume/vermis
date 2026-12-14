@@ -278,19 +278,7 @@ impl Parser<'_> {
     }
 
     fn bindings(&mut self) -> NodeList {
-        let mut bindings = Vec::new();
-
-        loop {
-            let node = self.binding(false);
-            let separator = self.consume(TokenKind::Symbol(Symbol::Comma));
-            bindings.push(ListEntry { node, separator });
-
-            if separator.is_none() {
-                break;
-            }
-        }
-
-        self.append_list(bindings)
+        self.separated(Symbol::Comma, |parser| parser.binding(false))
     }
 
     pub(super) fn condition(&mut self) -> NodeIndex {
@@ -361,12 +349,12 @@ impl Parser<'_> {
             return Ok(self.append_node(start, NodeKind::CallStatement { call: first }));
         }
 
-        let mut targets = Vec::new();
+        let mark = self.pending.len();
         let mut node = first;
 
         loop {
             let separator = self.consume(TokenKind::Symbol(Symbol::Comma));
-            targets.push(ListEntry { node, separator });
+            self.pending.push(ListEntry { node, separator });
 
             if separator.is_none() {
                 break;
@@ -381,7 +369,9 @@ impl Parser<'_> {
             return Err(self.error("expected assignment or call"));
         }
 
-        for entry in &targets {
+        for index in mark..self.pending.len() {
+            let entry = self.pending[index];
+
             if !matches!(
                 self.node(entry.node).kind,
                 NodeKind::Name { .. }
@@ -399,10 +389,11 @@ impl Parser<'_> {
         }
 
         if is_compound_assignment(self.current().kind) {
-            if targets.len() != 1 {
+            if self.pending.len() - mark != 1 {
                 return Err(self.error("compound assignment requires one target"));
             }
 
+            self.pending.truncate(mark);
             let operator = self.take();
             let value = self.expression();
 
@@ -416,7 +407,7 @@ impl Parser<'_> {
             ))
         } else {
             let assignment = Some(self.take());
-            let targets = self.append_list(targets);
+            let targets = self.finish_list(mark);
             let values = self.expressions();
 
             Ok(self.append_node(
@@ -432,7 +423,7 @@ impl Parser<'_> {
 
     fn if_statement(&mut self) -> NodeIndex {
         let start = self.position();
-        let mut branches = Vec::new();
+        let mark = self.pending.len();
 
         loop {
             let branch_start = self.position();
@@ -453,7 +444,7 @@ impl Parser<'_> {
                 },
             );
 
-            branches.push(ListEntry {
+            self.pending.push(ListEntry {
                 node,
                 separator: None,
             });
@@ -474,7 +465,7 @@ impl Parser<'_> {
         };
 
         let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
-        let branches = self.append_list(branches);
+        let branches = self.finish_list(mark);
 
         self.append_node(
             start,
@@ -607,21 +598,7 @@ impl Parser<'_> {
         keyword: TokenIndex,
         binding: NodeIndex,
     ) -> NodeIndex {
-        let mut bindings = Vec::new();
-        let mut node = binding;
-
-        loop {
-            let separator = self.consume(TokenKind::Symbol(Symbol::Comma));
-            bindings.push(ListEntry { node, separator });
-
-            if separator.is_none() {
-                break;
-            }
-
-            node = self.binding(false);
-        }
-
-        let bindings = self.append_list(bindings);
+        let bindings = self.separated_from(binding, Symbol::Comma, |parser| parser.binding(false));
         let in_keyword = self.expect(TokenKind::Keyword(Keyword::In), "expected in");
         let values = self.expressions();
         let do_keyword = self.expect(TokenKind::Keyword(Keyword::Do), "expected do");
@@ -680,21 +657,8 @@ impl Parser<'_> {
 
     fn function_name(&mut self) -> NodeIndex {
         let start = self.position();
-        let mut path = Vec::new();
-        let mut node = self.reference();
-
-        loop {
-            let separator = self.consume(TokenKind::Symbol(Symbol::Dot));
-            path.push(ListEntry { node, separator });
-
-            if separator.is_none() {
-                break;
-            }
-
-            node = self.name();
-        }
-
-        let path = self.append_list(path);
+        let first = self.reference();
+        let path = self.separated_from(first, Symbol::Dot, Self::name);
         let colon = self.consume(TokenKind::Symbol(Symbol::Colon));
         let method = colon.map(|_| self.name());
 
@@ -865,15 +829,16 @@ impl Parser<'_> {
             "expected parameters",
         );
 
-        let mut parameters = Vec::new();
+        let mark = self.pending.len();
 
         if !self.at(TokenKind::Symbol(Symbol::RightParenthesis)) {
             loop {
                 let parameter_start = self.position();
                 let variadic = self.at(TokenKind::Symbol(Symbol::Ellipsis));
+                let first = self.pending.len() == mark;
 
                 let node = if variadic {
-                    if method && parameters.is_empty() {
+                    if method && first {
                         self.diagnose(self.error("self must be the first method parameter"));
                     }
 
@@ -909,9 +874,7 @@ impl Parser<'_> {
                         name, annotation, ..
                     } = self.node(binding).kind
                     {
-                        let first_self = method && parameters.is_empty();
-
-                        if first_self {
+                        if method && first {
                             if !matches!(self.node(name).kind, NodeKind::Name { token } if self.tokens[token.get()].bytes(self.source) == b"self")
                                 || annotation.is_some()
                             {
@@ -937,7 +900,7 @@ impl Parser<'_> {
                     self.consume(TokenKind::Symbol(Symbol::Comma))
                 };
 
-                parameters.push(ListEntry { node, separator });
+                self.pending.push(ListEntry { node, separator });
 
                 if separator.is_none() {
                     break;
@@ -945,7 +908,7 @@ impl Parser<'_> {
             }
         }
 
-        if method && parameters.is_empty() {
+        if method && self.pending.len() == mark {
             self.diagnose(self.error("method declaration requires a self parameter"));
         }
 
@@ -954,7 +917,7 @@ impl Parser<'_> {
             "expected closing parameters",
         );
 
-        let parameters = self.append_list(parameters);
+        let parameters = self.finish_list(mark);
 
         self.append_node(
             start,

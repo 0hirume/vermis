@@ -11,6 +11,7 @@ pub struct Parser<'source> {
     pub(super) tokens: Vec<Token>,
     pub(super) nodes: Vec<Node>,
     pub(super) lists: Vec<ListEntry>,
+    pub(super) pending: Vec<ListEntry>,
     diagnostics: Vec<Diagnostic>,
     cursor: usize,
     token_end: usize,
@@ -29,7 +30,8 @@ impl<'source> Parser<'source> {
     /// Tokenizes source and positions the parser at its first non-trivia token.
     #[must_use]
     pub fn new(source: &'source [u8]) -> Self {
-        let tokens: Vec<_> = Lexer::new(source).collect();
+        let mut tokens = Vec::with_capacity(source.len() / 2 + 1);
+        tokens.extend(Lexer::new(source));
         let nodes = Vec::with_capacity(tokens.len());
 
         let mut parser = Self {
@@ -37,6 +39,7 @@ impl<'source> Parser<'source> {
             tokens,
             nodes,
             lists: Vec::new(),
+            pending: Vec::new(),
             diagnostics: Vec::new(),
             cursor: 0,
             token_end: 0,
@@ -206,6 +209,69 @@ impl<'source> Parser<'source> {
         NodeList(start..self.lists.len())
     }
 
+    /// Moves list entries pushed onto the pending stack since `mark` into list storage.
+    pub(super) fn finish_list(&mut self, mark: usize) -> NodeList {
+        let start = self.lists.len();
+        self.lists.extend(self.pending.drain(mark..));
+
+        NodeList(start..self.lists.len())
+    }
+
+    /// Parses items separated by a symbol into a list.
+    pub(super) fn separated(
+        &mut self,
+        separator: Symbol,
+        mut item: impl FnMut(&mut Self) -> NodeIndex,
+    ) -> NodeList {
+        let first = item(self);
+
+        self.separated_from(first, separator, item)
+    }
+
+    /// Parses items separated by a symbol into a list that starts with an already parsed item.
+    pub(super) fn separated_from(
+        &mut self,
+        first: NodeIndex,
+        separator: Symbol,
+        mut item: impl FnMut(&mut Self) -> NodeIndex,
+    ) -> NodeList {
+        let mark = self.pending.len();
+        let mut node = first;
+
+        loop {
+            let separator_token = self.consume(TokenKind::Symbol(separator));
+
+            self.pending.push(ListEntry {
+                node,
+                separator: separator_token,
+            });
+
+            if separator_token.is_none() {
+                break;
+            }
+
+            node = item(self);
+        }
+
+        self.finish_list(mark)
+    }
+
+    /// Records storage lengths for a later rollback.
+    pub(super) fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            nodes: self.nodes.len(),
+            lists: self.lists.len(),
+            pending: self.pending.len(),
+        }
+    }
+
+    /// Discards syntax built since the checkpoint.
+    pub(super) fn rollback(&mut self, checkpoint: Checkpoint) {
+        self.nodes.truncate(checkpoint.nodes);
+        self.lists.truncate(checkpoint.lists);
+        self.pending.truncate(checkpoint.pending);
+    }
+
     /// Records a diagnostic and inserts a zero-width missing node.
     pub fn missing(&mut self, expected: &'static str, diagnostic: Diagnostic) -> NodeIndex {
         let index = self.missing_at(self.position(), expected, diagnostic);
@@ -221,15 +287,13 @@ impl<'source> Parser<'source> {
         expected: &'static str,
         parse: impl FnOnce(&mut Self) -> Result<NodeIndex, Diagnostic>,
     ) -> NodeIndex {
-        let node_count = self.nodes.len();
-        let list_count = self.lists.len();
+        let checkpoint = self.checkpoint();
 
         match parse(self) {
             Ok(node) => node,
 
             Err(diagnostic) => {
-                self.nodes.truncate(node_count);
-                self.lists.truncate(list_count);
+                self.rollback(checkpoint);
 
                 self.missing(expected, diagnostic)
             }
@@ -350,7 +414,7 @@ impl<'source> Parser<'source> {
     pub(super) fn unscoped_block(&mut self, stops: &[Keyword]) -> NodeIndex {
         self.block_depth += 1;
         let start = self.position();
-        let mut statements = Vec::new();
+        let mark = self.pending.len();
         let mut terminal = false;
 
         let boundaries = [
@@ -373,8 +437,7 @@ impl<'source> Parser<'source> {
             }
 
             let statement_start = self.position();
-            let node_count = self.nodes.len();
-            let list_count = self.lists.len();
+            let checkpoint = self.checkpoint();
 
             match self.statement() {
                 Ok(node) => {
@@ -386,15 +449,14 @@ impl<'source> Parser<'source> {
                     );
 
                     let separator = self.consume(TokenKind::Symbol(Symbol::Semicolon));
-                    statements.push(ListEntry { node, separator });
+                    self.pending.push(ListEntry { node, separator });
                 }
 
                 Err(diagnostic) => {
-                    self.nodes.truncate(node_count);
-                    self.lists.truncate(list_count);
+                    self.rollback(checkpoint);
                     let node = self.missing_at(statement_start, "statement", diagnostic);
 
-                    statements.push(ListEntry {
+                    self.pending.push(ListEntry {
                         node,
                         separator: None,
                     });
@@ -404,7 +466,7 @@ impl<'source> Parser<'source> {
                         if stops.is_empty() { &[] } else { &boundaries },
                     );
 
-                    statements.push(ListEntry {
+                    self.pending.push(ListEntry {
                         node,
                         separator: None,
                     });
@@ -415,14 +477,14 @@ impl<'source> Parser<'source> {
                 let token = self.take();
                 let node = self.append_node(token, NodeKind::Error);
 
-                statements.push(ListEntry {
+                self.pending.push(ListEntry {
                     node,
                     separator: None,
                 });
             }
         }
 
-        let statements = self.append_list(statements);
+        let statements = self.finish_list(mark);
         self.block_depth -= 1;
 
         self.append_node(start, NodeKind::Block { statements })
@@ -452,6 +514,14 @@ pub fn parse(source: &[u8]) -> Tree<'_> {
     let block = parser.block(&[]);
 
     parser.finish(block)
+}
+
+/// Storage lengths to restore when discarding failed syntax.
+#[derive(Clone, Copy)]
+pub(super) struct Checkpoint {
+    nodes: usize,
+    lists: usize,
+    pending: usize,
 }
 
 fn is_trivia(kind: TokenKind) -> bool {
