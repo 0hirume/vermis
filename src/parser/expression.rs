@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::str;
 
 use super::Parser;
+use super::state::EXPRESSION_NESTING_LIMIT;
 use crate::token::{Keyword, Symbol, TokenKind};
 use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, NodeList, TokenIndex};
 
@@ -13,11 +14,7 @@ impl Parser<'_> {
 
     fn subexpression(&mut self, minimum: u8) -> NodeIndex {
         self.required("expression", |parser| {
-            if parser.depth >= 128 {
-                return Err(parser.error("syntax nesting limit exceeded"));
-            }
-
-            parser.nested(|parser| parser.binary(minimum))
+            parser.nested_within(EXPRESSION_NESTING_LIMIT, |parser| parser.binary(minimum))
         })
     }
 

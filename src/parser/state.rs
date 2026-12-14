@@ -296,7 +296,16 @@ impl<'source> Parser<'source> {
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<NodeIndex, Diagnostic>,
     ) -> Result<NodeIndex, Diagnostic> {
-        if self.depth >= 256 {
+        self.nested_within(NESTING_LIMIT, parse)
+    }
+
+    /// Runs a parser unless the nesting depth has reached `limit`.
+    pub(super) fn nested_within(
+        &mut self,
+        limit: usize,
+        parse: impl FnOnce(&mut Self) -> Result<NodeIndex, Diagnostic>,
+    ) -> Result<NodeIndex, Diagnostic> {
+        if self.depth >= limit {
             return Err(self.error("syntax nesting limit exceeded"));
         }
 
@@ -531,6 +540,12 @@ pub fn parse(source: &[u8]) -> Tree<'_> {
 
     parser.finish(block)
 }
+
+/// Nesting depth at which statements and other syntax stop recursing.
+const NESTING_LIMIT: usize = 256;
+
+/// Nesting depth at which expressions and type annotations stop recursing.
+pub(super) const EXPRESSION_NESTING_LIMIT: usize = 128;
 
 /// Keywords that end a nested block.
 pub(super) const BLOCK_ENDS: &[TokenKind] = &[

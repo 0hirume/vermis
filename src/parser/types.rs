@@ -1,5 +1,6 @@
 use super::Parser;
 use super::expression::decodes_null;
+use super::state::EXPRESSION_NESTING_LIMIT;
 use crate::token::{Keyword, Symbol, TokenKind};
 use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, TokenIndex};
 
@@ -138,11 +139,7 @@ impl Parser<'_> {
 
     fn annotation_context(&mut self, allow_pack: bool, declaration: bool) -> NodeIndex {
         self.required("annotation", |parser| {
-            if parser.depth >= 128 {
-                return Err(parser.error("syntax nesting limit exceeded"));
-            }
-
-            parser.nested(|parser| {
+            parser.nested_within(EXPRESSION_NESTING_LIMIT, |parser| {
                 if allow_pack && parser.at_pack() {
                     Ok(parser.pack())
                 } else {
