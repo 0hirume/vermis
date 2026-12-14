@@ -134,7 +134,7 @@ impl Parser<'_> {
         {
             self.export_statement(None)
         } else if self.named(b"class") && matches!(next, TokenKind::Name | TokenKind::EndOfFile) {
-            Ok(self.class_statement(false, None, None, false))
+            Ok(self.class_statement(None, None, false))
         } else if self.named(b"open") && matches!(next, TokenKind::Name | TokenKind::EndOfFile) {
             let open = Some(self.take());
 
@@ -142,7 +142,7 @@ impl Parser<'_> {
                 return Err(self.error("expected class after open"));
             }
 
-            Ok(self.class_statement(false, None, open, false))
+            Ok(self.class_statement(None, open, false))
         } else if self.named(b"continue") && !continues_expression(next) {
             let keyword = self.position();
 
@@ -185,7 +185,7 @@ impl Parser<'_> {
         }
 
         if self.named(b"class") && self.lookahead() == TokenKind::Name {
-            return Ok(self.class_statement(false, Some(keyword), None, false));
+            return Ok(self.class_statement(Some(keyword), None, false));
         }
 
         if self.named(b"open") {
@@ -194,7 +194,7 @@ impl Parser<'_> {
             if next.kind == TokenKind::Name && next.bytes(self.source) == b"class" {
                 let open = self.take();
 
-                return Ok(self.class_statement(false, Some(keyword), Some(open), false));
+                return Ok(self.class_statement(Some(keyword), Some(open), false));
             }
         }
 
@@ -1025,14 +1025,14 @@ impl Parser<'_> {
         } else if attributes.is_some() {
             return Err(self.error("expected exported function after attributes"));
         } else if self.named(b"class") && self.lookahead() == TokenKind::Name {
-            self.class_statement(false, None, None, true)
+            self.class_statement(None, None, true)
         } else if self.named(b"open")
             && self.lookahead_token().kind == TokenKind::Name
             && self.lookahead_token().bytes(self.source) == b"class"
         {
             let open = Some(self.take());
 
-            self.class_statement(false, None, open, true)
+            self.class_statement(None, open, true)
         } else {
             self.statement()?
         };
@@ -1149,7 +1149,7 @@ impl Parser<'_> {
                 return Err(self.error("expected extern type"));
             }
 
-            self.class_statement(true, None, None, false)
+            self.extern_type()
         } else if self.at(TokenKind::Keyword(Keyword::Function)) {
             let function_keyword = Some(self.take());
             let name = Some(self.name());

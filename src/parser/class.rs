@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::Parser;
 use super::statement::FunctionRole;
 use crate::token::{Keyword, Symbol, TokenKind};
-use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, TokenIndex};
+use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, NodeList, TokenIndex};
 
 const ALLOWED_METAMETHODS: &[&[u8]] = &[
     b"__init",
@@ -46,7 +46,6 @@ struct Members<'source> {
 impl<'source> Parser<'source> {
     pub(super) fn class_statement(
         &mut self,
-        external: bool,
         prefix: Option<TokenIndex>,
         open: Option<TokenIndex>,
         exported: bool,
@@ -54,62 +53,133 @@ impl<'source> Parser<'source> {
         let start = prefix.or(open).unwrap_or_else(|| self.position());
         let keyword = Some(self.take());
         let name = self.name();
+        let extends = self.extends(Self::class_reference);
 
-        let extends = if self.named(b"extends") {
-            let extends_start = self.position();
-            let keyword = self.take();
+        if prefix.is_some() || exported {
+            let constant = exported
+                || prefix
+                    .is_some_and(|prefix| self.tokens[prefix.get()].bytes(self.source) == b"const");
 
-            let superclass = if external {
-                self.name()
-            } else {
-                self.class_reference()
-            };
-
-            Some(self.append_node(
-                extends_start,
-                NodeKind::Extends {
-                    keyword,
-                    superclass,
-                },
-            ))
+            self.declare(name, constant);
         } else {
-            None
-        };
-
-        if !external {
-            if prefix.is_some() || exported {
-                let constant = exported
-                    || prefix.is_some_and(|prefix| {
-                        self.tokens[prefix.get()].bytes(self.source) == b"const"
-                    });
-
-                self.declare(name, constant);
-            } else {
-                self.assign(name);
-            }
+            self.assign(name);
         }
 
-        let with = if external {
-            if self.named(b"with") {
-                Some(self.take())
-            } else {
-                self.diagnose(self.error("expected with"));
+        let mut seen = Members::default();
 
-                None
-            }
+        let members = self.members(Self::class_member, |parser, member| {
+            parser.validate_member(member, &mut seen);
+        });
+
+        if seen.private_fields > PRIVATE_MEMBER_LIMIT {
+            self.diagnose(Diagnostic {
+                span: self.node(name).span,
+                message: "classes cannot have more than 255 private fields",
+            });
+        }
+
+        if seen.private_methods > PRIVATE_MEMBER_LIMIT {
+            self.diagnose(Diagnostic {
+                span: self.node(name).span,
+                message: "classes cannot have more than 255 private methods",
+            });
+        }
+
+        let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
+
+        self.append_node(
+            start,
+            NodeKind::Class {
+                prefix,
+                open,
+                keyword,
+                name,
+                extends,
+                with: None,
+                members,
+                end,
+            },
+        )
+    }
+
+    /// Parses the type in `declare extern type`.
+    pub(super) fn extern_type(&mut self) -> NodeIndex {
+        let start = self.position();
+        let keyword = Some(self.take());
+        let name = self.name();
+        let extends = self.extends(Self::name);
+
+        let with = if self.named(b"with") {
+            Some(self.take())
         } else {
+            self.diagnose(self.error("expected with"));
+
             None
         };
 
-        let mark = self.pending.len();
-        let mut seen = Members::default();
         let mut indexed = false;
+
+        let members = self.members(Self::extern_member, |parser, member| {
+            if matches!(parser.node(member).kind, NodeKind::TypeIndexer { .. }) {
+                if indexed {
+                    parser.diagnose(Diagnostic {
+                        span: parser.node(member).span,
+                        message: "extern type has more than one indexer",
+                    });
+                }
+
+                indexed = true;
+            }
+        });
+
+        let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
+
+        self.append_node(
+            start,
+            NodeKind::Class {
+                prefix: None,
+                open: None,
+                keyword,
+                name,
+                extends,
+                with,
+                members,
+                end,
+            },
+        )
+    }
+
+    fn extends(&mut self, superclass: fn(&mut Self) -> NodeIndex) -> Option<NodeIndex> {
+        if !self.named(b"extends") {
+            return None;
+        }
+
+        let start = self.position();
+        let keyword = self.take();
+        let superclass = superclass(self);
+
+        Some(self.append_node(
+            start,
+            NodeKind::Extends {
+                keyword,
+                superclass,
+            },
+        ))
+    }
+
+    /// Parses semicolon-separated members up to `end`, validating each parsed member.
+    fn members(
+        &mut self,
+        member: fn(&mut Self) -> Result<NodeIndex, Diagnostic>,
+        mut validate: impl FnMut(&mut Self, NodeIndex),
+    ) -> NodeList {
+        let mark = self.pending.len();
 
         while !self.at_block_end() {
             let member_start = self.position();
             let checkpoint = self.checkpoint();
 
-            let node = match self.nested(|parser| parser.class_member(external)) {
+            let node = match self.nested(member) {
                 Ok(node) => node,
 
                 Err(diagnostic) => {
@@ -133,21 +203,7 @@ impl<'source> Parser<'source> {
                 }
             };
 
-            if matches!(self.node(node).kind, NodeKind::TypeIndexer { .. }) {
-                if indexed {
-                    self.diagnose(Diagnostic {
-                        span: self.node(node).span,
-                        message: "extern type has more than one indexer",
-                    });
-                }
-
-                indexed = true;
-            }
-
-            if !external {
-                self.validate_member(node, &mut seen);
-            }
-
+            validate(self, node);
             let separator = self.consume(TokenKind::Symbol(Symbol::Semicolon));
             self.pending.push(ListEntry { node, separator });
 
@@ -162,52 +218,17 @@ impl<'source> Parser<'source> {
             }
         }
 
-        if seen.private_fields > PRIVATE_MEMBER_LIMIT {
-            self.diagnose(Diagnostic {
-                span: self.node(name).span,
-                message: "classes cannot have more than 255 private fields",
-            });
-        }
-
-        if seen.private_methods > PRIVATE_MEMBER_LIMIT {
-            self.diagnose(Diagnostic {
-                span: self.node(name).span,
-                message: "classes cannot have more than 255 private methods",
-            });
-        }
-
-        let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
-        let members = self.finish_list(mark);
-
-        self.append_node(
-            start,
-            NodeKind::Class {
-                prefix,
-                open,
-                keyword,
-                name,
-                extends,
-                with,
-                members,
-                end,
-            },
-        )
+        self.finish_list(mark)
     }
 
-    fn class_member(&mut self, external: bool) -> Result<NodeIndex, Diagnostic> {
+    fn class_member(&mut self) -> Result<NodeIndex, Diagnostic> {
         let start = self.position();
 
-        let attributes = if self.at_attributes() {
-            if !external {
-                return Err(self.error("class method attributes are not allowed"));
-            }
+        if self.at_attributes() {
+            return Err(self.error("class method attributes are not allowed"));
+        }
 
-            Some(self.attributes())
-        } else {
-            None
-        };
-
-        let public = if !external && (self.named(b"public") || self.named(b"private")) {
+        let public = if self.named(b"public") || self.named(b"private") {
             Some(self.take())
         } else {
             None
@@ -216,28 +237,37 @@ impl<'source> Parser<'source> {
         if self.at(TokenKind::Keyword(Keyword::Function)) {
             let keyword = Some(self.take());
             let name = Some(self.name());
-
-            let node = if external {
-                self.declared_function(start, attributes, None, keyword, name, true)
-            } else {
-                self.function(start, None, public, keyword, name, FunctionRole::Method)?
-            };
-
-            if !external {
-                self.validate_method_self(node);
-            }
+            let node = self.function(start, None, public, keyword, name, FunctionRole::Method)?;
+            self.validate_method_self(node);
 
             Ok(node)
-        } else if attributes.is_some() {
-            Err(self.error("expected method after attributes"))
         } else if let Some(public) = public {
             let binding = self.binding();
 
             Ok(self.append_node(start, NodeKind::Property { public, binding }))
-        } else if external {
-            Ok(self.type_field(false))
         } else {
             Err(self.error("expected class member"))
+        }
+    }
+
+    fn extern_member(&mut self) -> Result<NodeIndex, Diagnostic> {
+        let start = self.position();
+
+        let attributes = if self.at_attributes() {
+            Some(self.attributes())
+        } else {
+            None
+        };
+
+        if self.at(TokenKind::Keyword(Keyword::Function)) {
+            let keyword = Some(self.take());
+            let name = Some(self.name());
+
+            Ok(self.declared_function(start, attributes, None, keyword, name, true))
+        } else if attributes.is_some() {
+            Err(self.error("expected method after attributes"))
+        } else {
+            Ok(self.type_field(false))
         }
     }
 
