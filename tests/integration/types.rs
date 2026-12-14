@@ -2,9 +2,6 @@
 
 use std::thread;
 
-use vermis::parser::Parser;
-use vermis::token::TokenKind;
-
 use crate::support::check;
 
 #[test]
@@ -28,15 +25,6 @@ fn deeply_nested_types_report_limit() {
                 );
 
                 assert_eq!(tree.text(tree.root), source.as_bytes());
-
-                let mut parser = Parser::new(annotation.as_bytes());
-                parser.annotation();
-
-                while !parser.at(TokenKind::EndOfFile) {
-                    let position = parser.position();
-                    parser.recover(position, &[]);
-                    assert!(parser.position().get() > position.get());
-                }
             }
         })
         .expect("expected type parser thread to spawn")

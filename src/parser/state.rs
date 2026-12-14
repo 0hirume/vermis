@@ -6,7 +6,7 @@ use crate::token::{Keyword, Span, Symbol, Token, TokenKind};
 use crate::tree::{Diagnostic, ListEntry, Node, NodeIndex, NodeKind, NodeList, TokenIndex, Tree};
 
 /// Parser state and indexed syntax builder.
-pub struct Parser<'source> {
+pub(super) struct Parser<'source> {
     pub(super) source: &'source [u8],
     pub(super) tokens: Vec<Token>,
     pub(super) nodes: Vec<Node>,
@@ -29,8 +29,7 @@ pub struct Parser<'source> {
 
 impl<'source> Parser<'source> {
     /// Tokenizes source and positions the parser at its first non-trivia token.
-    #[must_use]
-    pub fn new(source: &'source [u8]) -> Self {
+    pub(super) fn new(source: &'source [u8]) -> Self {
         let mut tokens = Vec::with_capacity(source.len() / 2 + 1);
         tokens.extend(Lexer::new(source));
         let nodes = Vec::with_capacity(tokens.len());
@@ -62,23 +61,17 @@ impl<'source> Parser<'source> {
     }
 
     /// Returns the current token index.
-    #[must_use]
-    pub fn position(&self) -> TokenIndex {
+    pub(super) fn position(&self) -> TokenIndex {
         TokenIndex::new(self.cursor)
     }
 
     /// Returns the current non-trivia token.
-    #[must_use]
-    pub fn current(&self) -> Token {
+    pub(super) fn current(&self) -> Token {
         self.tokens[self.cursor]
     }
 
     /// Returns the next non-trivia token kind, staying at end-of-input.
-    ///
-    /// # Panics
-    /// Panics if the internal token stream lacks its end-of-input sentinel.
-    #[must_use]
-    pub fn lookahead(&self) -> TokenKind {
+    pub(super) fn lookahead(&self) -> TokenKind {
         self.lookahead_token().kind
     }
 
@@ -92,19 +85,17 @@ impl<'source> Parser<'source> {
     }
 
     /// Tests the current token kind.
-    #[must_use]
-    pub fn at(&self, kind: TokenKind) -> bool {
+    pub(super) fn at(&self, kind: TokenKind) -> bool {
         self.current().kind == kind
     }
 
     /// Tests whether the current token is the given name.
-    #[must_use]
-    pub fn named(&self, name: &[u8]) -> bool {
+    pub(super) fn named(&self, name: &[u8]) -> bool {
         self.at(TokenKind::Name) && self.current().bytes(self.source) == name
     }
 
     /// Parses a name, inserting a missing node on failure.
-    pub fn name(&mut self) -> NodeIndex {
+    pub(super) fn name(&mut self) -> NodeIndex {
         self.required("name", |parser| {
             if !parser.at(TokenKind::Name) {
                 return Err(parser.error("expected name"));
@@ -117,7 +108,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Consumes the current token, staying at end-of-input.
-    pub fn take(&mut self) -> TokenIndex {
+    pub(super) fn take(&mut self) -> TokenIndex {
         let index = self.position();
         let token = self.current();
 
@@ -132,7 +123,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Consumes the current token if its kind matches.
-    pub fn consume(&mut self, kind: TokenKind) -> Option<TokenIndex> {
+    pub(super) fn consume(&mut self, kind: TokenKind) -> Option<TokenIndex> {
         if self.at(kind) {
             Some(self.take())
         } else {
@@ -141,7 +132,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Consumes a matching token or records the given diagnostic.
-    pub fn expect(&mut self, kind: TokenKind, message: &'static str) -> Option<TokenIndex> {
+    pub(super) fn expect(&mut self, kind: TokenKind, message: &'static str) -> Option<TokenIndex> {
         let token = self.consume(kind);
 
         if token.is_none() {
@@ -152,8 +143,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Builds a diagnostic at the current token, preferring lexical errors.
-    #[must_use]
-    pub fn error(&self, message: &'static str) -> Diagnostic {
+    pub(super) fn error(&self, message: &'static str) -> Diagnostic {
         let token = self.current();
 
         Diagnostic {
@@ -173,18 +163,17 @@ impl<'source> Parser<'source> {
     }
 
     /// Appends a diagnostic in emission order.
-    pub fn diagnose(&mut self, diagnostic: Diagnostic) {
+    pub(super) fn diagnose(&mut self, diagnostic: Diagnostic) {
         self.diagnostics.push(diagnostic);
     }
 
     /// Returns a previously constructed node.
-    #[must_use]
-    pub fn node(&self, index: NodeIndex) -> &Node {
+    pub(super) fn node(&self, index: NodeIndex) -> &Node {
         &self.nodes[index.get()]
     }
 
     /// Appends a node covering tokens consumed since `start`.
-    pub fn append_node(&mut self, start: TokenIndex, kind: NodeKind) -> NodeIndex {
+    pub(super) fn append_node(&mut self, start: TokenIndex, kind: NodeKind) -> NodeIndex {
         debug_assert!(start.get() <= self.cursor);
         let index = NodeIndex::new(self.nodes.len());
         let span_start = self.tokens[start.get()].span.start;
@@ -204,7 +193,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Appends list entries and returns their storage range.
-    pub fn append_list(&mut self, entries: impl IntoIterator<Item = ListEntry>) -> NodeList {
+    pub(super) fn append_list(&mut self, entries: impl IntoIterator<Item = ListEntry>) -> NodeList {
         let start = self.lists.len();
         self.lists.extend(entries);
 
@@ -275,7 +264,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Records a diagnostic and inserts a zero-width missing node.
-    pub fn missing(&mut self, expected: &'static str, diagnostic: Diagnostic) -> NodeIndex {
+    pub(super) fn missing(&mut self, expected: &'static str, diagnostic: Diagnostic) -> NodeIndex {
         let index = self.missing_at(self.position(), expected, diagnostic);
         self.end = self.current().span.start;
         self.token_end = self.cursor;
@@ -284,7 +273,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Runs a parser, replacing failed syntax with a missing node.
-    pub fn required(
+    pub(super) fn required(
         &mut self,
         expected: &'static str,
         parse: impl FnOnce(&mut Self) -> Result<NodeIndex, Diagnostic>,
@@ -303,10 +292,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Runs a parser within the syntax nesting limit.
-    ///
-    /// # Errors
-    /// Returns a diagnostic if the limit is reached or the parser fails.
-    pub fn nested(
+    pub(super) fn nested(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<NodeIndex, Diagnostic>,
     ) -> Result<NodeIndex, Diagnostic> {
@@ -322,7 +308,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Consumes erroneous syntax up to a recovery boundary.
-    pub fn recover(&mut self, start: TokenIndex, stops: &[TokenKind]) -> NodeIndex {
+    pub(super) fn recover(&mut self, start: TokenIndex, stops: &[TokenKind]) -> NodeIndex {
         debug_assert!(start.get() <= self.cursor);
 
         while !self.at(TokenKind::EndOfFile) && !stops.contains(&self.current().kind) {
@@ -357,8 +343,7 @@ impl<'source> Parser<'source> {
     }
 
     /// Wraps a completed block in a root and returns the syntax tree.
-    #[must_use]
-    pub fn finish(mut self, block: NodeIndex) -> Tree<'source> {
+    pub(super) fn finish(mut self, block: NodeIndex) -> Tree<'source> {
         debug_assert!(self.at(TokenKind::EndOfFile));
         debug_assert!(matches!(self.node(block).kind, NodeKind::Block { .. }));
         let root = NodeIndex::new(self.nodes.len());

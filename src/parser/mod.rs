@@ -6,4 +6,5 @@ mod state;
 mod statement;
 mod types;
 
-pub use self::state::{Parser, parse};
+use self::state::Parser;
+pub use self::state::parse;

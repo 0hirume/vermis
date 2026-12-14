@@ -7,7 +7,7 @@ pub mod emitter;
 pub mod lexer;
 
 /// Parsing and syntax construction.
-pub mod parser;
+mod parser;
 
 /// Tokens and source ranges.
 pub mod token;

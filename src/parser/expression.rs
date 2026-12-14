@@ -7,7 +7,7 @@ use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, NodeList, TokenInd
 
 impl Parser<'_> {
     /// Parses an expression, recovering missing operands.
-    pub fn expression(&mut self) -> NodeIndex {
+    pub(super) fn expression(&mut self) -> NodeIndex {
         self.subexpression(0)
     }
 

@@ -5,22 +5,22 @@ use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, TokenIndex};
 
 impl Parser<'_> {
     /// Parses a type annotation.
-    pub fn annotation(&mut self) -> NodeIndex {
+    pub(super) fn annotation(&mut self) -> NodeIndex {
         self.annotation_context(false, false)
     }
 
     /// Parses a declaration annotation, allowing function type attributes.
-    pub fn declaration_annotation(&mut self) -> NodeIndex {
+    pub(super) fn declaration_annotation(&mut self) -> NodeIndex {
         self.annotation_context(false, true)
     }
 
     /// Parses a type argument, including type packs.
-    pub fn type_argument(&mut self) -> NodeIndex {
+    pub(super) fn type_argument(&mut self) -> NodeIndex {
         self.annotation_context(true, false)
     }
 
     /// Parses a return annotation, where Luau applies a type suffix to a pack of one type and a tail.
-    pub fn return_annotation(&mut self) -> NodeIndex {
+    pub(super) fn return_annotation(&mut self) -> NodeIndex {
         let start = self.position();
         let annotation = self.type_argument();
 
@@ -46,7 +46,7 @@ impl Parser<'_> {
     }
 
     /// Parses generic parameters, permitting defaults when requested.
-    pub fn generics(&mut self, defaults: bool) -> NodeIndex {
+    pub(super) fn generics(&mut self, defaults: bool) -> NodeIndex {
         let start = self.position();
 
         let Some(opening) = self.consume(TokenKind::Symbol(Symbol::LessThan)) else {
@@ -129,7 +129,7 @@ impl Parser<'_> {
     }
 
     /// Parses a table type field, optionally in a declaration context.
-    pub fn type_field(&mut self, declaration: bool) -> NodeIndex {
+    pub(super) fn type_field(&mut self, declaration: bool) -> NodeIndex {
         let start = self.position();
         let access = self.access();
 
