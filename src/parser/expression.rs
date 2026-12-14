@@ -307,23 +307,13 @@ impl Parser<'_> {
                 let node =
                     self.required("table", |parser| parser.nested(|parser| Ok(parser.table())));
 
-                let values = self.append_list([ListEntry {
-                    node,
-                    separator: None,
-                }]);
-
-                (None, values, None)
+                (None, self.single_list(node), None)
             }
 
             TokenKind::QuotedString | TokenKind::RawString => {
                 let node = self.string();
 
-                let values = self.append_list([ListEntry {
-                    node,
-                    separator: None,
-                }]);
-
-                (None, values, None)
+                (None, self.single_list(node), None)
             }
 
             _ => return Err(self.error("expected call arguments")),
@@ -510,30 +500,20 @@ impl Parser<'_> {
                         self.error("expected interpolation segment"),
                     );
 
-                    self.pending.push(ListEntry {
-                        node,
-                        separator: None,
-                    });
+                    self.push_item(node);
 
                     break;
                 }
             };
 
-            self.pending.push(ListEntry {
-                node,
-                separator: None,
-            });
+            self.push_item(node);
 
             if ending || kind == TokenKind::MalformedString {
                 break;
             }
 
             let node = self.expression();
-
-            self.pending.push(ListEntry {
-                node,
-                separator: None,
-            });
+            self.push_item(node);
         }
 
         let segments = self.finish_list(mark);

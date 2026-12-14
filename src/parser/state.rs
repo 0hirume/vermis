@@ -404,13 +404,6 @@ impl<'source> Parser<'source> {
         let mark = self.pending.len();
         let mut terminal = false;
 
-        let boundaries = [
-            TokenKind::Keyword(Keyword::End),
-            TokenKind::Keyword(Keyword::Else),
-            TokenKind::Keyword(Keyword::ElseIf),
-            TokenKind::Keyword(Keyword::Until),
-        ];
-
         while !self.at(TokenKind::EndOfFile) {
             if let TokenKind::Keyword(keyword) = self.current().kind
                 && (stops.contains(&keyword) || (!stops.is_empty() && self.at_block_end()))
@@ -440,35 +433,19 @@ impl<'source> Parser<'source> {
                 }
 
                 Err(diagnostic) => {
-                    self.rollback(checkpoint);
-                    let node = self.missing_at(statement_start, "statement", diagnostic);
-
-                    self.pending.push(ListEntry {
-                        node,
-                        separator: None,
-                    });
-
-                    let node = self.recover(
+                    let node = self.recover_failed(
+                        checkpoint,
                         statement_start,
-                        if stops.is_empty() { &[] } else { &boundaries },
+                        "statement",
+                        diagnostic,
+                        if stops.is_empty() { &[] } else { BLOCK_ENDS },
                     );
 
-                    self.pending.push(ListEntry {
-                        node,
-                        separator: None,
-                    });
+                    self.push_item(node);
                 }
             }
 
-            if self.position() == statement_start {
-                let token = self.take();
-                let node = self.append_node(token, NodeKind::Error);
-
-                self.pending.push(ListEntry {
-                    node,
-                    separator: None,
-                });
-            }
+            self.skip_stalled(statement_start);
         }
 
         let statements = self.finish_list(mark);
@@ -478,13 +455,65 @@ impl<'source> Parser<'source> {
     }
 
     pub(super) fn at_block_end(&self) -> bool {
-        matches!(
-            self.current().kind,
-            TokenKind::EndOfFile
-                | TokenKind::Keyword(
-                    Keyword::End | Keyword::Else | Keyword::ElseIf | Keyword::Until
-                )
-        )
+        self.at(TokenKind::EndOfFile) || BLOCK_ENDS.contains(&self.current().kind)
+    }
+
+    /// Replaces failed syntax with a missing node and returns an error node over the skipped tokens.
+    pub(super) fn recover_failed(
+        &mut self,
+        checkpoint: Checkpoint,
+        start: TokenIndex,
+        expected: &'static str,
+        diagnostic: Diagnostic,
+        stops: &[TokenKind],
+    ) -> NodeIndex {
+        self.rollback(checkpoint);
+        let node = self.missing_at(start, expected, diagnostic);
+        self.push_item(node);
+
+        self.recover(start, stops)
+    }
+
+    /// Consumes one token as an error item when a list item made no progress.
+    pub(super) fn skip_stalled(&mut self, start: TokenIndex) {
+        if self.position() == start {
+            let token = self.take();
+            let node = self.append_node(token, NodeKind::Error);
+            self.push_item(node);
+        }
+    }
+
+    /// Pushes a list entry without a separator onto the pending stack.
+    pub(super) fn push_item(&mut self, node: NodeIndex) {
+        self.pending.push(ListEntry {
+            node,
+            separator: None,
+        });
+    }
+
+    /// Stores a list holding one entry without a separator.
+    pub(super) fn single_list(&mut self, node: NodeIndex) -> NodeList {
+        self.append_list([ListEntry {
+            node,
+            separator: None,
+        }])
+    }
+
+    /// Returns where a declaration starts, including its leading attributes.
+    pub(super) fn attributed_start(&self, attributes: Option<NodeIndex>) -> TokenIndex {
+        attributes.map_or_else(|| self.position(), |node| self.node(node).tokens.start)
+    }
+
+    /// Tests whether the next non-trivia token is the given name.
+    pub(super) fn lookahead_named(&self, name: &[u8]) -> bool {
+        let token = self.lookahead_token();
+
+        token.kind == TokenKind::Name && token.bytes(self.source) == name
+    }
+
+    /// Returns a token's source bytes.
+    pub(super) fn text(&self, token: TokenIndex) -> &'source [u8] {
+        self.tokens[token.get()].bytes(self.source)
     }
 
     fn skip_trivia(&mut self) {
@@ -502,6 +531,14 @@ pub fn parse(source: &[u8]) -> Tree<'_> {
 
     parser.finish(block)
 }
+
+/// Keywords that end a nested block.
+pub(super) const BLOCK_ENDS: &[TokenKind] = &[
+    TokenKind::Keyword(Keyword::End),
+    TokenKind::Keyword(Keyword::Else),
+    TokenKind::Keyword(Keyword::ElseIf),
+    TokenKind::Keyword(Keyword::Until),
+];
 
 /// Storage lengths to restore when discarding failed syntax.
 #[derive(Clone, Copy)]

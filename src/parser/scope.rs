@@ -117,7 +117,7 @@ impl<'source> Parser<'source> {
     /// Returns a name node's text.
     pub(super) fn identifier(&self, node: NodeIndex) -> Option<&'source [u8]> {
         match self.node(node).kind {
-            NodeKind::Name { token } => Some(self.tokens[token.get()].bytes(self.source)),
+            NodeKind::Name { token } => Some(self.text(token)),
             _ => None,
         }
     }

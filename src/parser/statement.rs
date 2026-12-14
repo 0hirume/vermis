@@ -163,7 +163,7 @@ impl Parser<'_> {
         constant: bool,
         attributes: Option<NodeIndex>,
     ) -> Result<NodeIndex, Diagnostic> {
-        let start = attributes.map_or_else(|| self.position(), |node| self.node(node).tokens.start);
+        let start = self.attributed_start(attributes);
         let keyword = self.take();
 
         if self.at(TokenKind::Keyword(Keyword::Function)) {
@@ -188,14 +188,10 @@ impl Parser<'_> {
             return Ok(self.class_statement(Some(keyword), None, false));
         }
 
-        if self.named(b"open") {
-            let next = self.lookahead_token();
+        if self.named(b"open") && self.lookahead_named(b"class") {
+            let open = self.take();
 
-            if next.kind == TokenKind::Name && next.bytes(self.source) == b"class" {
-                let open = self.take();
-
-                return Ok(self.class_statement(Some(keyword), Some(open), false));
-            }
+            return Ok(self.class_statement(Some(keyword), Some(open), false));
         }
 
         let bindings = self.separated(Symbol::Comma, Self::binding);
@@ -206,10 +202,7 @@ impl Parser<'_> {
         } else if constant {
             let node = self.missing("initializer", self.error("expected constant initializer"));
 
-            self.append_list([ListEntry {
-                node,
-                separator: None,
-            }])
+            self.single_list(node)
         } else {
             self.append_list([])
         };
@@ -287,10 +280,7 @@ impl Parser<'_> {
         let keyword = self.take();
         let binding = self.binding();
 
-        let bindings = self.append_list([ListEntry {
-            node: binding,
-            separator: None,
-        }]);
+        let bindings = self.single_list(binding);
 
         let assignment = self.expect(
             TokenKind::Symbol(Symbol::Assignment),
@@ -299,11 +289,7 @@ impl Parser<'_> {
 
         let node = self.expression();
         self.declare(binding, constant);
-
-        let values = self.append_list([ListEntry {
-            node,
-            separator: None,
-        }]);
+        let values = self.single_list(node);
 
         let kind = if constant {
             NodeKind::Constant {
@@ -433,10 +419,7 @@ impl Parser<'_> {
                 },
             );
 
-            self.pending.push(ListEntry {
-                node,
-                separator: None,
-            });
+            self.push_item(node);
 
             if !self.at(TokenKind::Keyword(Keyword::ElseIf)) {
                 break;
@@ -473,9 +456,7 @@ impl Parser<'_> {
         let condition = self.condition();
         let do_keyword = self.expect(TokenKind::Keyword(Keyword::Do), "expected do");
 
-        self.loop_depth += 1;
-        let body = self.block(&[Keyword::End]);
-        self.loop_depth -= 1;
+        let body = self.loop_block();
         self.leave_scope(scope);
 
         let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
@@ -514,6 +495,15 @@ impl Parser<'_> {
                 condition,
             },
         )
+    }
+
+    /// Parses a loop body ending in `end`.
+    fn loop_block(&mut self) -> NodeIndex {
+        self.loop_depth += 1;
+        let body = self.block(&[Keyword::End]);
+        self.loop_depth -= 1;
+
+        body
     }
 
     fn do_statement(&mut self) -> NodeIndex {
@@ -555,10 +545,7 @@ impl Parser<'_> {
         let do_keyword = self.expect(TokenKind::Keyword(Keyword::Do), "expected do");
         let scope = self.locals.len();
         self.declare(binding, false);
-
-        self.loop_depth += 1;
-        let body = self.block(&[Keyword::End]);
-        self.loop_depth -= 1;
+        let body = self.loop_block();
         self.leave_scope(scope);
 
         let end_keyword = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
@@ -597,9 +584,7 @@ impl Parser<'_> {
             self.declare(self.lists[index].node, false);
         }
 
-        self.loop_depth += 1;
-        let body = self.block(&[Keyword::End]);
-        self.loop_depth -= 1;
+        let body = self.loop_block();
         self.leave_scope(scope);
 
         let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
@@ -864,7 +849,7 @@ impl Parser<'_> {
                     } = self.node(binding).kind
                     {
                         if method && first {
-                            if !matches!(self.node(name).kind, NodeKind::Name { token } if self.tokens[token.get()].bytes(self.source) == b"self")
+                            if self.identifier(name) != Some(b"self".as_slice())
                                 || annotation.is_some()
                             {
                                 self.diagnose(Diagnostic {
@@ -964,7 +949,7 @@ impl Parser<'_> {
     }
 
     fn export_statement(&mut self, attributes: Option<NodeIndex>) -> Result<NodeIndex, Diagnostic> {
-        let start = attributes.map_or_else(|| self.position(), |node| self.node(node).tokens.start);
+        let start = self.attributed_start(attributes);
         let keyword = self.take();
 
         let declaration = if attributes.is_none()
@@ -1026,10 +1011,7 @@ impl Parser<'_> {
             return Err(self.error("expected exported function after attributes"));
         } else if self.named(b"class") && self.lookahead() == TokenKind::Name {
             self.class_statement(None, None, true)
-        } else if self.named(b"open")
-            && self.lookahead_token().kind == TokenKind::Name
-            && self.lookahead_token().bytes(self.source) == b"class"
-        {
+        } else if self.named(b"open") && self.lookahead_named(b"class") {
             let open = Some(self.take());
 
             self.class_statement(None, open, true)
@@ -1131,7 +1113,7 @@ impl Parser<'_> {
         &mut self,
         attributes: Option<NodeIndex>,
     ) -> Result<NodeIndex, Diagnostic> {
-        let start = attributes.map_or_else(|| self.position(), |node| self.node(node).tokens.start);
+        let start = self.attributed_start(attributes);
         let keyword = self.take();
 
         let external = if self.named(b"extern") {

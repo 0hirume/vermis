@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use super::Parser;
+use super::state::BLOCK_ENDS;
 use super::statement::FunctionRole;
 use crate::token::{Keyword, Symbol, TokenKind};
 use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, NodeList, TokenIndex};
@@ -56,9 +57,7 @@ impl<'source> Parser<'source> {
         let extends = self.extends(Self::class_reference);
 
         if prefix.is_some() || exported {
-            let constant = exported
-                || prefix
-                    .is_some_and(|prefix| self.tokens[prefix.get()].bytes(self.source) == b"const");
+            let constant = exported || prefix.is_some_and(|prefix| self.text(prefix) == b"const");
 
             self.declare(name, constant);
         } else {
@@ -182,40 +181,19 @@ impl<'source> Parser<'source> {
             let node = match self.nested(member) {
                 Ok(node) => node,
 
-                Err(diagnostic) => {
-                    self.rollback(checkpoint);
-                    let node = self.missing_at(member_start, "class member", diagnostic);
-
-                    self.pending.push(ListEntry {
-                        node,
-                        separator: None,
-                    });
-
-                    self.recover(
-                        member_start,
-                        &[
-                            TokenKind::Keyword(Keyword::End),
-                            TokenKind::Keyword(Keyword::Else),
-                            TokenKind::Keyword(Keyword::ElseIf),
-                            TokenKind::Keyword(Keyword::Until),
-                        ],
-                    )
-                }
+                Err(diagnostic) => self.recover_failed(
+                    checkpoint,
+                    member_start,
+                    "class member",
+                    diagnostic,
+                    BLOCK_ENDS,
+                ),
             };
 
             validate(self, node);
             let separator = self.consume(TokenKind::Symbol(Symbol::Semicolon));
             self.pending.push(ListEntry { node, separator });
-
-            if self.position() == member_start {
-                let token = self.take();
-                let node = self.append_node(token, NodeKind::Error);
-
-                self.pending.push(ListEntry {
-                    node,
-                    separator: None,
-                });
-            }
+            self.skip_stalled(member_start);
         }
 
         self.finish_list(mark)
@@ -296,8 +274,7 @@ impl<'source> Parser<'source> {
 
         let span = self.node(name).span;
 
-        let private =
-            access.is_some_and(|token| self.tokens[token.get()].bytes(self.source) == b"private");
+        let private = access.is_some_and(|token| self.text(token) == b"private");
 
         let reserved = text.starts_with(b"__");
 
@@ -378,8 +355,7 @@ impl<'source> Parser<'source> {
             return;
         };
 
-        if matches!(self.node(name).kind, NodeKind::Name { token } if self.tokens[token.get()].bytes(self.source) == b"self")
-        {
+        if self.identifier(name) == Some(b"self".as_slice()) {
             self.diagnose(Diagnostic {
                 span: self.node(annotation).span,
                 message: "self parameter cannot have a type annotation",

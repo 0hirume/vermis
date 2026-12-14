@@ -435,7 +435,7 @@ impl Parser<'_> {
     }
 
     fn function_type(&mut self, allow_pack: bool, attributes: Option<NodeIndex>) -> NodeIndex {
-        let start = attributes.map_or_else(|| self.position(), |node| self.node(node).tokens.start);
+        let start = self.attributed_start(attributes);
 
         let generics = if self.at(TokenKind::Symbol(Symbol::LessThan)) {
             Some(self.generics(false))

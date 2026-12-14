@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use super::Parser;
 use crate::token::{Symbol, TokenKind};
-use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind};
+use crate::tree::{Diagnostic, NodeIndex, NodeKind};
 
 const ATTRIBUTES: &[&[u8]] = &[b"checked", b"native", b"deprecated", b"noinline"];
 
@@ -71,10 +71,7 @@ impl<'source> Parser<'source> {
                 )
             };
 
-            self.pending.push(ListEntry {
-                node,
-                separator: None,
-            });
+            self.push_item(node);
         }
 
         let attributes = self.finish_list(mark);
