@@ -67,6 +67,65 @@ pub enum Keyword {
     While,
 }
 
+impl Keyword {
+    /// Returns the keyword's Luau spelling.
+    #[must_use]
+    pub fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::And => b"and",
+            Self::Break => b"break",
+            Self::Do => b"do",
+            Self::Else => b"else",
+            Self::ElseIf => b"elseif",
+            Self::End => b"end",
+            Self::False => b"false",
+            Self::For => b"for",
+            Self::Function => b"function",
+            Self::If => b"if",
+            Self::In => b"in",
+            Self::Local => b"local",
+            Self::Nil => b"nil",
+            Self::Not => b"not",
+            Self::Or => b"or",
+            Self::Repeat => b"repeat",
+            Self::Return => b"return",
+            Self::Then => b"then",
+            Self::True => b"true",
+            Self::Until => b"until",
+            Self::While => b"while",
+        }
+    }
+
+    /// Returns the keyword spelled by `bytes`, if any.
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Some(match bytes {
+            b"and" => Self::And,
+            b"break" => Self::Break,
+            b"do" => Self::Do,
+            b"else" => Self::Else,
+            b"elseif" => Self::ElseIf,
+            b"end" => Self::End,
+            b"false" => Self::False,
+            b"for" => Self::For,
+            b"function" => Self::Function,
+            b"if" => Self::If,
+            b"in" => Self::In,
+            b"local" => Self::Local,
+            b"nil" => Self::Nil,
+            b"not" => Self::Not,
+            b"or" => Self::Or,
+            b"repeat" => Self::Repeat,
+            b"return" => Self::Return,
+            b"then" => Self::Then,
+            b"true" => Self::True,
+            b"until" => Self::Until,
+            b"while" => Self::While,
+            _ => return None,
+        })
+    }
+}
+
 /// Luau punctuation and operators.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Symbol {
@@ -198,6 +257,58 @@ pub enum Symbol {
 
     /// `~`.
     Tilde,
+}
+
+impl Symbol {
+    /// Returns the symbol's Luau spelling.
+    #[must_use]
+    pub fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::LeftParenthesis => b"(",
+            Self::RightParenthesis => b")",
+            Self::LeftBrace => b"{",
+            Self::RightBrace => b"}",
+            Self::LeftBracket => b"[",
+            Self::RightBracket => b"]",
+            Self::Comma => b",",
+            Self::Semicolon => b";",
+            Self::Colon => b":",
+            Self::DoubleColon => b"::",
+            Self::Dot => b".",
+            Self::Add => b"+",
+            Self::Subtract => b"-",
+            Self::Multiply => b"*",
+            Self::Divide => b"/",
+            Self::FloorDivide => b"//",
+            Self::Modulo => b"%",
+            Self::Power => b"^",
+            Self::Length => b"#",
+            Self::Concatenate => b"..",
+            Self::Ellipsis => b"...",
+            Self::Assignment => b"=",
+            Self::Equal => b"==",
+            Self::NotEqual => b"~=",
+            Self::LessThan => b"<",
+            Self::LessThanOrEqual => b"<=",
+            Self::GreaterThan => b">",
+            Self::GreaterThanOrEqual => b">=",
+            Self::AddAssignment => b"+=",
+            Self::SubtractAssignment => b"-=",
+            Self::MultiplyAssignment => b"*=",
+            Self::DivideAssignment => b"/=",
+            Self::FloorDivideAssignment => b"//=",
+            Self::ModuloAssignment => b"%=",
+            Self::PowerAssignment => b"^=",
+            Self::ConcatenateAssignment => b"..=",
+            Self::Arrow => b"->",
+            Self::QuestionMark => b"?",
+            Self::Ampersand => b"&",
+            Self::Pipe => b"|",
+            Self::AtSign => b"@",
+            Self::AttributeOpen => b"@[",
+            Self::Tilde => b"~",
+        }
+    }
 }
 
 /// Lexical token categories.

@@ -231,32 +231,8 @@ impl<'source> Lexer<'source> {
         let start = self.cursor;
         self.name_body();
 
-        let keyword = match &self.source[start..self.cursor] {
-            b"and" => Keyword::And,
-            b"break" => Keyword::Break,
-            b"do" => Keyword::Do,
-            b"else" => Keyword::Else,
-            b"elseif" => Keyword::ElseIf,
-            b"end" => Keyword::End,
-            b"false" => Keyword::False,
-            b"for" => Keyword::For,
-            b"function" => Keyword::Function,
-            b"if" => Keyword::If,
-            b"in" => Keyword::In,
-            b"local" => Keyword::Local,
-            b"nil" => Keyword::Nil,
-            b"not" => Keyword::Not,
-            b"or" => Keyword::Or,
-            b"repeat" => Keyword::Repeat,
-            b"return" => Keyword::Return,
-            b"then" => Keyword::Then,
-            b"true" => Keyword::True,
-            b"until" => Keyword::Until,
-            b"while" => Keyword::While,
-            _ => return TokenKind::Name,
-        };
-
-        TokenKind::Keyword(keyword)
+        Keyword::from_bytes(&self.source[start..self.cursor])
+            .map_or(TokenKind::Name, TokenKind::Keyword)
     }
 
     fn number(&mut self) -> TokenKind {

@@ -56,12 +56,12 @@ impl<'source> Emitter<'source> {
 
     /// Emits a reserved keyword with its Luau spelling.
     pub fn keyword(&mut self, keyword: Keyword) {
-        self.append(TokenKind::Keyword(keyword), keyword_bytes(keyword), None);
+        self.append(TokenKind::Keyword(keyword), keyword.bytes(), None);
     }
 
     /// Emits punctuation or an operator with its Luau spelling.
     pub fn symbol(&mut self, symbol: Symbol) {
-        self.append(TokenKind::Symbol(symbol), symbol_bytes(symbol), None);
+        self.append(TokenKind::Symbol(symbol), symbol.bytes(), None);
     }
 
     /// Emits an original token without changing its spelling.
@@ -250,78 +250,4 @@ fn could_merge(kind: TokenKind, previous: &[u8], next: &[u8]) -> bool {
 
 fn is_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-fn keyword_bytes(keyword: Keyword) -> &'static [u8] {
-    match keyword {
-        Keyword::And => b"and",
-        Keyword::Break => b"break",
-        Keyword::Do => b"do",
-        Keyword::Else => b"else",
-        Keyword::ElseIf => b"elseif",
-        Keyword::End => b"end",
-        Keyword::False => b"false",
-        Keyword::For => b"for",
-        Keyword::Function => b"function",
-        Keyword::If => b"if",
-        Keyword::In => b"in",
-        Keyword::Local => b"local",
-        Keyword::Nil => b"nil",
-        Keyword::Not => b"not",
-        Keyword::Or => b"or",
-        Keyword::Repeat => b"repeat",
-        Keyword::Return => b"return",
-        Keyword::Then => b"then",
-        Keyword::True => b"true",
-        Keyword::Until => b"until",
-        Keyword::While => b"while",
-    }
-}
-
-fn symbol_bytes(symbol: Symbol) -> &'static [u8] {
-    match symbol {
-        Symbol::LeftParenthesis => b"(",
-        Symbol::RightParenthesis => b")",
-        Symbol::LeftBrace => b"{",
-        Symbol::RightBrace => b"}",
-        Symbol::LeftBracket => b"[",
-        Symbol::RightBracket => b"]",
-        Symbol::Comma => b",",
-        Symbol::Semicolon => b";",
-        Symbol::Colon => b":",
-        Symbol::DoubleColon => b"::",
-        Symbol::Dot => b".",
-        Symbol::Add => b"+",
-        Symbol::Subtract => b"-",
-        Symbol::Multiply => b"*",
-        Symbol::Divide => b"/",
-        Symbol::FloorDivide => b"//",
-        Symbol::Modulo => b"%",
-        Symbol::Power => b"^",
-        Symbol::Length => b"#",
-        Symbol::Concatenate => b"..",
-        Symbol::Ellipsis => b"...",
-        Symbol::Assignment => b"=",
-        Symbol::Equal => b"==",
-        Symbol::NotEqual => b"~=",
-        Symbol::LessThan => b"<",
-        Symbol::LessThanOrEqual => b"<=",
-        Symbol::GreaterThan => b">",
-        Symbol::GreaterThanOrEqual => b">=",
-        Symbol::AddAssignment => b"+=",
-        Symbol::SubtractAssignment => b"-=",
-        Symbol::MultiplyAssignment => b"*=",
-        Symbol::DivideAssignment => b"/=",
-        Symbol::FloorDivideAssignment => b"//=",
-        Symbol::ModuloAssignment => b"%=",
-        Symbol::PowerAssignment => b"^=",
-        Symbol::ConcatenateAssignment => b"..=",
-        Symbol::Arrow => b"->",
-        Symbol::QuestionMark => b"?",
-        Symbol::Ampersand => b"&",
-        Symbol::Pipe => b"|",
-        Symbol::AtSign => b"@",
-        Symbol::AttributeOpen => b"@[",
-        Symbol::Tilde => b"~",
-    }
 }
