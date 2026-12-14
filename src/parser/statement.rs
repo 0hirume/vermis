@@ -432,7 +432,7 @@ impl Parser<'_> {
             let condition = self.condition();
             let then = self.expect(TokenKind::Keyword(Keyword::Then), "expected then");
             let body = self.block(&[Keyword::ElseIf, Keyword::Else, Keyword::End]);
-            self.locals.truncate(scope);
+            self.leave_scope(scope);
 
             let node = self.append_node(
                 branch_start,
@@ -487,7 +487,7 @@ impl Parser<'_> {
         self.loop_depth += 1;
         let body = self.block(&[Keyword::End]);
         self.loop_depth -= 1;
-        self.locals.truncate(scope);
+        self.leave_scope(scope);
 
         let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
 
@@ -514,7 +514,7 @@ impl Parser<'_> {
 
         let until = self.expect(TokenKind::Keyword(Keyword::Until), "expected until");
         let condition = self.expression();
-        self.locals.truncate(scope);
+        self.leave_scope(scope);
 
         self.append_node(
             start,
@@ -570,7 +570,7 @@ impl Parser<'_> {
         self.loop_depth += 1;
         let body = self.block(&[Keyword::End]);
         self.loop_depth -= 1;
-        self.locals.truncate(scope);
+        self.leave_scope(scope);
 
         let end_keyword = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
 
@@ -611,7 +611,7 @@ impl Parser<'_> {
         self.loop_depth += 1;
         let body = self.block(&[Keyword::End]);
         self.loop_depth -= 1;
-        self.locals.truncate(scope);
+        self.leave_scope(scope);
 
         let end = self.expect(TokenKind::Keyword(Keyword::End), "expected end");
 
@@ -753,7 +753,7 @@ impl Parser<'_> {
             }
 
             let body = Some(parser.block(&[Keyword::End]));
-            parser.locals.truncate(scope);
+            parser.leave_scope(scope);
             parser.function_depth -= 1;
             parser.type_function_depth = type_function_depth;
             parser.loop_depth = loop_depth;

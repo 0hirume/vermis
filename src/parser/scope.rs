@@ -6,6 +6,7 @@ pub(super) struct Local<'source> {
     name: &'source [u8],
     constant: bool,
     depth: usize,
+    shadowed: Option<usize>,
 }
 
 impl<'source> Parser<'source> {
@@ -30,9 +31,10 @@ impl<'source> Parser<'source> {
     pub(super) fn reference(&mut self) -> NodeIndex {
         let name = self.name();
 
-        if self
-            .resolve(name)
-            .is_some_and(|local| local.depth < self.type_function_depth)
+        if self.type_function_depth > 0
+            && self
+                .resolve(name)
+                .is_some_and(|local| local.depth < self.type_function_depth)
         {
             self.diagnose(Diagnostic {
                 span: self.node(name).span,
@@ -85,18 +87,31 @@ impl<'source> Parser<'source> {
         });
     }
 
+    /// Removes bindings declared after the scope began, restoring the bindings they shadowed.
+    pub(super) fn leave_scope(&mut self, scope: usize) {
+        for local in self.locals.drain(scope..).rev() {
+            match local.shadowed {
+                Some(index) => self.visible.insert(local.name, index),
+                None => self.visible.remove(local.name),
+            };
+        }
+    }
+
     fn declare_name(&mut self, name: &'source [u8], constant: bool) {
+        let shadowed = self.visible.insert(name, self.locals.len());
+
         self.locals.push(Local {
             name,
             constant,
             depth: self.function_depth,
+            shadowed,
         });
     }
 
     fn resolve(&self, name: NodeIndex) -> Option<&Local<'source>> {
         let name = self.identifier(name)?;
 
-        self.locals.iter().rev().find(|local| local.name == name)
+        self.visible.get(name).map(|&index| &self.locals[index])
     }
 
     /// Returns a name node's text.

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::scope::Local;
 use crate::lexer::Lexer;
@@ -22,6 +22,7 @@ pub struct Parser<'source> {
     pub(super) function_depth: usize,
     pub(super) type_function_depth: usize,
     pub(super) locals: Vec<Local<'source>>,
+    pub(super) visible: HashMap<&'source [u8], usize>,
     pub(super) exports: HashSet<&'source [u8]>,
     pub(super) module_return: bool,
 }
@@ -50,6 +51,7 @@ impl<'source> Parser<'source> {
             function_depth: 0,
             type_function_depth: 0,
             locals: Vec::new(),
+            visible: HashMap::new(),
             exports: HashSet::new(),
             module_return: false,
         };
@@ -405,7 +407,7 @@ impl<'source> Parser<'source> {
     pub(super) fn block(&mut self, stops: &[Keyword]) -> NodeIndex {
         let scope = self.locals.len();
         let block = self.unscoped_block(stops);
-        self.locals.truncate(scope);
+        self.leave_scope(scope);
 
         block
     }

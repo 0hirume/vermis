@@ -429,7 +429,7 @@ impl Parser<'_> {
         let condition = self.condition();
         let then = self.expect(TokenKind::Keyword(Keyword::Then), "expected then");
         let truthy = self.expression();
-        self.locals.truncate(scope);
+        self.leave_scope(scope);
 
         let (else_keyword, falsy) = if self.at(TokenKind::Keyword(Keyword::ElseIf)) {
             let falsy = self.required("conditional expression", |parser| {
