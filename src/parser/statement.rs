@@ -1,6 +1,6 @@
 use super::Parser;
 use crate::token::{Keyword, Symbol, TokenKind};
-use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, NodeList, TokenIndex};
+use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, TokenIndex};
 
 /// Role of a function in its enclosing scope.
 #[derive(Clone, Copy)]
@@ -198,7 +198,7 @@ impl Parser<'_> {
             }
         }
 
-        let bindings = self.bindings();
+        let bindings = self.separated(Symbol::Comma, Self::binding);
         let assignment = self.consume(TokenKind::Symbol(Symbol::Assignment));
 
         let values = if assignment.is_some() {
@@ -254,18 +254,11 @@ impl Parser<'_> {
         Ok(self.append_node(start, kind))
     }
 
-    pub(super) fn binding(&mut self, declaration: bool) -> NodeIndex {
+    pub(super) fn binding(&mut self) -> NodeIndex {
         let start = self.position();
         let name = self.name();
         let colon = self.consume(TokenKind::Symbol(Symbol::Colon));
-
-        let annotation = colon.map(|_| {
-            if declaration {
-                self.declaration_annotation()
-            } else {
-                self.annotation()
-            }
-        });
+        let annotation = colon.map(|_| self.annotation());
 
         self.append_node(
             start,
@@ -275,10 +268,6 @@ impl Parser<'_> {
                 annotation,
             },
         )
-    }
-
-    fn bindings(&mut self) -> NodeList {
-        self.separated(Symbol::Comma, |parser| parser.binding(false))
     }
 
     pub(super) fn condition(&mut self) -> NodeIndex {
@@ -296,7 +285,7 @@ impl Parser<'_> {
 
         let start = self.position();
         let keyword = self.take();
-        let binding = self.binding(false);
+        let binding = self.binding();
 
         let bindings = self.append_list([ListEntry {
             node: binding,
@@ -539,7 +528,7 @@ impl Parser<'_> {
     fn for_statement(&mut self) -> NodeIndex {
         let start = self.position();
         let keyword = self.take();
-        let binding = self.binding(false);
+        let binding = self.binding();
 
         if self.at(TokenKind::Symbol(Symbol::Assignment)) {
             self.numeric_for(start, keyword, binding)
@@ -598,7 +587,7 @@ impl Parser<'_> {
         keyword: TokenIndex,
         binding: NodeIndex,
     ) -> NodeIndex {
-        let bindings = self.separated_from(binding, Symbol::Comma, |parser| parser.binding(false));
+        let bindings = self.separated_from(binding, Symbol::Comma, Self::binding);
         let in_keyword = self.expect(TokenKind::Keyword(Keyword::In), "expected in");
         let values = self.expressions();
         let do_keyword = self.expect(TokenKind::Keyword(Keyword::Do), "expected do");
@@ -868,7 +857,7 @@ impl Parser<'_> {
                         },
                     )
                 } else {
-                    let binding = self.binding(false);
+                    let binding = self.binding();
 
                     if let NodeKind::Binding {
                         name, annotation, ..

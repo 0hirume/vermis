@@ -231,7 +231,7 @@ impl<'source> Parser<'source> {
         } else if attributes.is_some() {
             Err(self.error("expected method after attributes"))
         } else if let Some(public) = public {
-            let binding = self.binding(false);
+            let binding = self.binding();
 
             Ok(self.append_node(start, NodeKind::Property { public, binding }))
         } else if external {
