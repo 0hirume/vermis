@@ -1,3 +1,4 @@
+use std::iter;
 use std::num::NonZeroU32;
 use std::ops::Range;
 
@@ -894,85 +895,9 @@ impl<'source> Tree<'source> {
     /// Returns a node's immediate syntax children in source order.
     #[must_use]
     pub fn children(&self, index: NodeIndex) -> Vec<NodeIndex> {
-        let kind = &self.node(index).kind;
-        let mut children = Vec::new();
+        let nodes = |list: &NodeList| self.list(list).iter().map(|entry| entry.node);
 
-        match kind {
-            NodeKind::Root { .. }
-            | NodeKind::Block { .. }
-            | NodeKind::Local { .. }
-            | NodeKind::Constant { .. }
-            | NodeKind::Assignment { .. }
-            | NodeKind::CompoundAssignment { .. }
-            | NodeKind::CallStatement { .. }
-            | NodeKind::If { .. }
-            | NodeKind::Branch { .. }
-            | NodeKind::Else { .. }
-            | NodeKind::While { .. }
-            | NodeKind::Repeat { .. }
-            | NodeKind::NumericFor { .. }
-            | NodeKind::GenericFor { .. }
-            | NodeKind::Do { .. }
-            | NodeKind::Return { .. }
-            | NodeKind::Export { .. }
-            | NodeKind::Declaration { .. } => {
-                self.statement_children(kind, &mut children);
-            }
-
-            NodeKind::Function { .. }
-            | NodeKind::FunctionName { .. }
-            | NodeKind::Parameters { .. }
-            | NodeKind::Binding { .. }
-            | NodeKind::Returns { .. }
-            | NodeKind::Variadic { .. }
-            | NodeKind::Attributes { .. }
-            | NodeKind::AttributeGroup { .. }
-            | NodeKind::Attribute { .. }
-            | NodeKind::Generics { .. }
-            | NodeKind::Generic { .. } => {
-                self.function_children(kind, &mut children);
-            }
-
-            NodeKind::Arguments { .. }
-            | NodeKind::Unary { .. }
-            | NodeKind::Binary { .. }
-            | NodeKind::Group { .. }
-            | NodeKind::Call { .. }
-            | NodeKind::MethodCall { .. }
-            | NodeKind::Field { .. }
-            | NodeKind::Index { .. }
-            | NodeKind::Instantiate { .. }
-            | NodeKind::InstantiationArguments { .. }
-            | NodeKind::Assertion { .. }
-            | NodeKind::Conditional { .. }
-            | NodeKind::Interpolation { .. }
-            | NodeKind::Table { .. }
-            | NodeKind::TableField { .. } => {
-                self.expression_children(kind, &mut children);
-            }
-
-            NodeKind::TypeAlias { .. }
-            | NodeKind::Class { .. }
-            | NodeKind::Property { .. }
-            | NodeKind::Extends { .. }
-            | NodeKind::TypeName { .. }
-            | NodeKind::TypeTable { .. }
-            | NodeKind::TypeField { .. }
-            | NodeKind::TypeIndexer { .. }
-            | NodeKind::TypeFunction { .. }
-            | NodeKind::TypeGroup { .. }
-            | NodeKind::TypePack { .. }
-            | NodeKind::GenericPack { .. }
-            | NodeKind::VariadicType { .. }
-            | NodeKind::TypeParameter { .. }
-            | NodeKind::TypeArguments { .. }
-            | NodeKind::TypeUnion { .. }
-            | NodeKind::TypeIntersection { .. }
-            | NodeKind::TypeOptional { .. }
-            | NodeKind::TypeOf { .. } => {
-                self.type_children(kind, &mut children);
-            }
-
+        match self.node(index).kind {
             NodeKind::Error
             | NodeKind::Missing { .. }
             | NodeKind::Name { .. }
@@ -981,76 +906,216 @@ impl<'source> Tree<'source> {
             | NodeKind::Boolean { .. }
             | NodeKind::Nil { .. }
             | NodeKind::Break { .. }
-            | NodeKind::Continue { .. } => {}
-        }
+            | NodeKind::Continue { .. } => Vec::new(),
 
-        children
-    }
+            NodeKind::Root { block: child, .. }
+            | NodeKind::CallStatement { call: child }
+            | NodeKind::Else { body: child, .. }
+            | NodeKind::Do { body: child, .. }
+            | NodeKind::Declaration {
+                declaration: child, ..
+            }
+            | NodeKind::Returns {
+                annotation: child, ..
+            }
+            | NodeKind::Unary { operand: child, .. }
+            | NodeKind::Group {
+                expression: child, ..
+            }
+            | NodeKind::InstantiationArguments {
+                arguments: child, ..
+            }
+            | NodeKind::Property { binding: child, .. }
+            | NodeKind::Extends {
+                superclass: child, ..
+            }
+            | NodeKind::TypeGroup {
+                annotation: child, ..
+            }
+            | NodeKind::VariadicType {
+                annotation: child, ..
+            }
+            | NodeKind::TypeOptional {
+                annotation: child, ..
+            }
+            | NodeKind::GenericPack { name: child, .. }
+            | NodeKind::TypeOf {
+                expression: child, ..
+            } => vec![child],
 
-    fn statement_children(&self, kind: &NodeKind, children: &mut Vec<NodeIndex>) {
-        match kind {
-            NodeKind::Root { block, .. } => {
-                children.push(*block);
-            }
-
-            NodeKind::Block { statements: list } | NodeKind::Return { values: list, .. } => {
-                children.extend(self.list(list).iter().map(|entry| entry.node));
-            }
-
-            NodeKind::Local {
-                bindings, values, ..
-            }
-            | NodeKind::Constant {
-                bindings, values, ..
-            }
-            | NodeKind::Assignment {
-                targets: bindings,
-                values,
+            NodeKind::CompoundAssignment {
+                target: first,
+                value: second,
                 ..
-            } => {
-                children.extend(
-                    self.list(bindings)
-                        .iter()
-                        .chain(self.list(values))
-                        .map(|entry| entry.node),
-                );
             }
-
-            NodeKind::CompoundAssignment { target, value, .. } => {
-                children.extend([*target, *value]);
-            }
-
-            NodeKind::CallStatement { call } => {
-                children.push(*call);
-            }
-
-            NodeKind::If {
-                branches,
-                otherwise,
+            | NodeKind::Branch {
+                condition: first,
+                body: second,
                 ..
-            } => {
-                children.extend(self.list(branches).iter().map(|entry| entry.node));
-                children.extend(*otherwise);
-            }
-
-            NodeKind::Branch {
-                condition, body, ..
             }
             | NodeKind::While {
-                condition, body, ..
-            } => {
-                children.extend([*condition, *body]);
+                condition: first,
+                body: second,
+                ..
             }
+            | NodeKind::Repeat {
+                body: first,
+                condition: second,
+                ..
+            }
+            | NodeKind::Binary {
+                left: first,
+                right: second,
+                ..
+            }
+            | NodeKind::Call {
+                callee: first,
+                arguments: second,
+            }
+            | NodeKind::Index {
+                receiver: first,
+                key: second,
+                ..
+            }
+            | NodeKind::Instantiate {
+                expression: first,
+                arguments: second,
+            }
+            | NodeKind::Assertion {
+                expression: first,
+                annotation: second,
+                ..
+            }
+            | NodeKind::Field {
+                receiver: first,
+                name: second,
+                ..
+            }
+            | NodeKind::TypeField {
+                key: first,
+                annotation: second,
+                ..
+            }
+            | NodeKind::TypeIndexer {
+                key: first,
+                annotation: second,
+                ..
+            }
+            | NodeKind::TypeParameter {
+                name: first,
+                annotation: second,
+                ..
+            } => vec![first, second],
 
-            NodeKind::Else { body, .. } | NodeKind::Do { body, .. } => {
-                children.push(*body);
-            }
+            NodeKind::Conditional {
+                condition,
+                truthy,
+                falsy,
+                ..
+            } => vec![condition, truthy, falsy],
 
-            NodeKind::Repeat {
-                body, condition, ..
-            } => {
-                children.extend([*body, *condition]);
+            NodeKind::Variadic {
+                annotation: child, ..
+            } => child.into_iter().collect(),
+
+            NodeKind::Binding {
+                name: first,
+                annotation: second,
+                ..
             }
+            | NodeKind::Generic {
+                name: first,
+                default: second,
+                ..
+            }
+            | NodeKind::Attribute {
+                name: first,
+                arguments: second,
+            } => iter::once(first).chain(second).collect(),
+
+            NodeKind::TableField {
+                key: first,
+                value: second,
+                ..
+            }
+            | NodeKind::TypeUnion {
+                left: first,
+                right: second,
+                ..
+            }
+            | NodeKind::TypeIntersection {
+                left: first,
+                right: second,
+                ..
+            } => first.into_iter().chain(iter::once(second)).collect(),
+
+            NodeKind::Block {
+                statements: ref list,
+            }
+            | NodeKind::Return {
+                values: ref list, ..
+            }
+            | NodeKind::Parameters {
+                parameters: ref list,
+                ..
+            }
+            | NodeKind::Attributes {
+                attributes: ref list,
+            }
+            | NodeKind::AttributeGroup {
+                attributes: ref list,
+                ..
+            }
+            | NodeKind::Generics {
+                parameters: ref list,
+                ..
+            }
+            | NodeKind::Arguments {
+                values: ref list, ..
+            }
+            | NodeKind::Interpolation { segments: ref list }
+            | NodeKind::Table {
+                fields: ref list, ..
+            }
+            | NodeKind::TypePack {
+                types: ref list, ..
+            }
+            | NodeKind::TypeArguments {
+                arguments: ref list,
+                ..
+            } => nodes(list).collect(),
+
+            NodeKind::Local {
+                ref bindings,
+                ref values,
+                ..
+            }
+            | NodeKind::Constant {
+                ref bindings,
+                ref values,
+                ..
+            }
+            | NodeKind::Assignment {
+                targets: ref bindings,
+                ref values,
+                ..
+            } => nodes(bindings).chain(nodes(values)).collect(),
+
+            NodeKind::If {
+                ref branches,
+                otherwise,
+                ..
+            } => nodes(branches).chain(otherwise).collect(),
+
+            NodeKind::FunctionName {
+                ref path, method, ..
+            } => nodes(path).chain(method).collect(),
+
+            NodeKind::TypeTable {
+                element,
+                ref fields,
+                ..
+            } => element.into_iter().chain(nodes(fields)).collect(),
 
             NodeKind::NumericFor {
                 binding,
@@ -1059,49 +1124,31 @@ impl<'source> Tree<'source> {
                 step,
                 body,
                 ..
-            } => {
-                children.extend([*binding, *start, *end]);
-                children.extend(*step);
-                children.push(*body);
-            }
+            } => [binding, start, end]
+                .into_iter()
+                .chain(step)
+                .chain(iter::once(body))
+                .collect(),
 
             NodeKind::GenericFor {
-                bindings,
-                values,
+                ref bindings,
+                ref values,
                 body,
                 ..
-            } => {
-                children.extend(
-                    self.list(bindings)
-                        .iter()
-                        .chain(self.list(values))
-                        .map(|entry| entry.node),
-                );
-
-                children.push(*body);
-            }
+            } => nodes(bindings)
+                .chain(nodes(values))
+                .chain(iter::once(body))
+                .collect(),
 
             NodeKind::Export {
                 attributes,
                 declaration,
                 ..
-            } => {
-                children.extend(*attributes);
-                children.push(*declaration);
-            }
+            } => attributes
+                .into_iter()
+                .chain(iter::once(declaration))
+                .collect(),
 
-            NodeKind::Declaration { declaration, .. } => {
-                children.push(*declaration);
-            }
-
-            _ => {
-                unreachable!("expected statement syntax");
-            }
-        }
-    }
-
-    fn function_children(&self, kind: &NodeKind, children: &mut Vec<NodeIndex>) {
-        match kind {
             NodeKind::Function {
                 attributes,
                 name,
@@ -1110,111 +1157,14 @@ impl<'source> Tree<'source> {
                 returns,
                 body,
                 ..
-            } => {
-                children.extend(*attributes);
-                children.extend(*name);
-                children.extend(*generics);
-                children.push(*parameters);
-                children.extend(*returns);
-                children.extend(*body);
-            }
-
-            NodeKind::FunctionName { path, method, .. } => {
-                children.extend(self.list(path).iter().map(|entry| entry.node));
-                children.extend(*method);
-            }
-
-            NodeKind::Parameters {
-                parameters: list, ..
-            }
-            | NodeKind::Attributes { attributes: list }
-            | NodeKind::AttributeGroup {
-                attributes: list, ..
-            }
-            | NodeKind::Generics {
-                parameters: list, ..
-            } => {
-                children.extend(self.list(list).iter().map(|entry| entry.node));
-            }
-
-            NodeKind::Binding {
-                name,
-                annotation: child,
-                ..
-            }
-            | NodeKind::Generic {
-                name,
-                default: child,
-                ..
-            }
-            | NodeKind::Attribute {
-                name,
-                arguments: child,
-            } => {
-                children.push(*name);
-                children.extend(*child);
-            }
-
-            NodeKind::Returns { annotation, .. } => {
-                children.push(*annotation);
-            }
-
-            NodeKind::Variadic { annotation, .. } => {
-                children.extend(*annotation);
-            }
-
-            _ => {
-                unreachable!("expected function syntax");
-            }
-        }
-    }
-
-    fn expression_children(&self, kind: &NodeKind, children: &mut Vec<NodeIndex>) {
-        match kind {
-            NodeKind::Arguments { values: list, .. }
-            | NodeKind::Interpolation { segments: list }
-            | NodeKind::Table { fields: list, .. } => {
-                children.extend(self.list(list).iter().map(|entry| entry.node));
-            }
-
-            NodeKind::Unary { operand, .. } => {
-                children.push(*operand);
-            }
-
-            NodeKind::Binary {
-                left: first_child,
-                right: second_child,
-                ..
-            }
-            | NodeKind::Call {
-                callee: first_child,
-                arguments: second_child,
-            }
-            | NodeKind::Index {
-                receiver: first_child,
-                key: second_child,
-                ..
-            }
-            | NodeKind::Instantiate {
-                expression: first_child,
-                arguments: second_child,
-            }
-            | NodeKind::Assertion {
-                expression: first_child,
-                annotation: second_child,
-                ..
-            } => {
-                children.extend([*first_child, *second_child]);
-            }
-
-            NodeKind::Group {
-                expression: child, ..
-            }
-            | NodeKind::InstantiationArguments {
-                arguments: child, ..
-            } => {
-                children.push(*child);
-            }
+            } => attributes
+                .into_iter()
+                .chain(name)
+                .chain(generics)
+                .chain(iter::once(parameters))
+                .chain(returns)
+                .chain(body)
+                .collect(),
 
             NodeKind::MethodCall {
                 receiver,
@@ -1222,103 +1172,42 @@ impl<'source> Tree<'source> {
                 instantiation,
                 arguments,
                 ..
-            } => {
-                children.extend([*receiver, *method]);
-                children.extend(*instantiation);
-                children.push(*arguments);
-            }
+            } => [receiver, method]
+                .into_iter()
+                .chain(instantiation)
+                .chain(iter::once(arguments))
+                .collect(),
 
-            NodeKind::Field { receiver, name, .. } => {
-                children.extend([*receiver, *name]);
-            }
-
-            NodeKind::Conditional {
-                condition,
-                truthy,
-                falsy,
-                ..
-            } => {
-                children.extend([*condition, *truthy, *falsy]);
-            }
-
-            NodeKind::TableField { key, value, .. } => {
-                children.extend(*key);
-                children.push(*value);
-            }
-
-            _ => {
-                unreachable!("expected expression syntax");
-            }
-        }
-    }
-
-    fn type_children(&self, kind: &NodeKind, children: &mut Vec<NodeIndex>) {
-        match kind {
             NodeKind::TypeAlias {
                 name,
                 generics,
                 annotation,
                 ..
-            } => {
-                children.push(*name);
-                children.extend(*generics);
-                children.push(*annotation);
-            }
+            } => iter::once(name)
+                .chain(generics)
+                .chain(iter::once(annotation))
+                .collect(),
 
             NodeKind::Class {
                 name,
                 extends,
-                members,
+                ref members,
                 ..
-            } => {
-                children.push(*name);
-                children.extend(*extends);
-                children.extend(self.list(members).iter().map(|entry| entry.node));
-            }
-
-            NodeKind::Property { binding, .. } => {
-                children.push(*binding);
-            }
-
-            NodeKind::Extends { superclass, .. } => {
-                children.push(*superclass);
-            }
+            } => iter::once(name)
+                .chain(extends)
+                .chain(nodes(members))
+                .collect(),
 
             NodeKind::TypeName {
                 namespace,
                 name,
                 arguments,
                 ..
-            } => {
-                children.extend(*namespace);
-                children.push(*name);
-                children.extend(*arguments);
-            }
-
-            NodeKind::TypeTable {
-                element, fields, ..
-            } => {
-                children.extend(*element);
-                children.extend(self.list(fields).iter().map(|entry| entry.node));
-            }
-
-            NodeKind::TypeField {
-                key: child,
-                annotation,
-                ..
-            }
-            | NodeKind::TypeIndexer {
-                key: child,
-                annotation,
-                ..
-            }
-            | NodeKind::TypeParameter {
-                name: child,
-                annotation,
-                ..
-            } => {
-                children.extend([*child, *annotation]);
-            }
+            } => namespace
+                .into_iter()
+                .chain(iter::once(name))
+                .chain(arguments)
+                .collect(),
 
             NodeKind::TypeFunction {
                 attributes,
@@ -1326,43 +1215,11 @@ impl<'source> Tree<'source> {
                 parameters,
                 returns,
                 ..
-            } => {
-                children.extend(*attributes);
-                children.extend(*generics);
-                children.extend([*parameters, *returns]);
-            }
-
-            NodeKind::TypeGroup { annotation, .. }
-            | NodeKind::VariadicType { annotation, .. }
-            | NodeKind::TypeOptional { annotation, .. } => {
-                children.push(*annotation);
-            }
-
-            NodeKind::TypePack { types, .. } => {
-                children.extend(self.list(types).iter().map(|entry| entry.node));
-            }
-
-            NodeKind::GenericPack { name, .. } => {
-                children.push(*name);
-            }
-
-            NodeKind::TypeArguments { arguments, .. } => {
-                children.extend(self.list(arguments).iter().map(|entry| entry.node));
-            }
-
-            NodeKind::TypeUnion { left, right, .. }
-            | NodeKind::TypeIntersection { left, right, .. } => {
-                children.extend(*left);
-                children.push(*right);
-            }
-
-            NodeKind::TypeOf { expression, .. } => {
-                children.push(*expression);
-            }
-
-            _ => {
-                unreachable!("expected type syntax");
-            }
+            } => attributes
+                .into_iter()
+                .chain(generics)
+                .chain([parameters, returns])
+                .collect(),
         }
     }
 }
