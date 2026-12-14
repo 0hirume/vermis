@@ -1,4 +1,4 @@
-use std::num::NonZeroUsize;
+use std::num::NonZeroU32;
 use std::ops::Range;
 
 use crate::token::{Span, Token};
@@ -6,18 +6,19 @@ use crate::token::{Span, Token};
 /// Index into a tree’s node storage.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(transparent)]
-pub struct NodeIndex(NonZeroUsize);
+pub struct NodeIndex(NonZeroU32);
 
 impl NodeIndex {
     /// Creates an index from a zero-based position.
     ///
     /// # Panics
-    /// Panics if `index` is `usize::MAX`.
+    /// Panics if `index` is `u32::MAX` or larger.
     #[must_use]
     pub fn new(index: usize) -> Self {
         Self(
-            NonZeroUsize::MIN
-                .checked_add(index)
+            u32::try_from(index)
+                .ok()
+                .and_then(|index| NonZeroU32::MIN.checked_add(index))
                 .expect("node index overflow"),
         )
     }
@@ -25,25 +26,26 @@ impl NodeIndex {
     /// Returns the zero-based position.
     #[must_use]
     pub fn get(self) -> usize {
-        self.0.get() - 1
+        self.0.get() as usize - 1
     }
 }
 
 /// Index into a tree’s token storage.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(transparent)]
-pub struct TokenIndex(NonZeroUsize);
+pub struct TokenIndex(NonZeroU32);
 
 impl TokenIndex {
     /// Creates an index from a zero-based position.
     ///
     /// # Panics
-    /// Panics if `index` is `usize::MAX`.
+    /// Panics if `index` is `u32::MAX` or larger.
     #[must_use]
     pub fn new(index: usize) -> Self {
         Self(
-            NonZeroUsize::MIN
-                .checked_add(index)
+            u32::try_from(index)
+                .ok()
+                .and_then(|index| NonZeroU32::MIN.checked_add(index))
                 .expect("token index overflow"),
         )
     }
@@ -51,7 +53,7 @@ impl TokenIndex {
     /// Returns the zero-based position.
     #[must_use]
     pub fn get(self) -> usize {
-        self.0.get() - 1
+        self.0.get() as usize - 1
     }
 }
 
