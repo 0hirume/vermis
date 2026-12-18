@@ -36,6 +36,7 @@ impl<'source> Lexer<'source> {
         }
     }
 
+    #[inline]
     fn scan(&mut self, byte: u8) -> TokenKind {
         match byte {
             byte if is_whitespace(byte) => {
@@ -425,6 +426,7 @@ impl<'source> Lexer<'source> {
 impl Iterator for Lexer<'_> {
     type Item = Token;
 
+    #[inline]
     fn next(&mut self) -> Option<Token> {
         if self.finished {
             return None;
