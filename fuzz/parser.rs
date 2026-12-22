@@ -1,3 +1,5 @@
+//! Checks the storage invariants of trees parsed from arbitrary bytes.
+
 #![no_main]
 
 #[path = "../tests/support/validation.rs"]
