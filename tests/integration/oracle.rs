@@ -9,27 +9,58 @@ use vermis::tree::{Tag, Tree};
 use crate::support::oracle::{Lines, Position, RECORDS, Range};
 use crate::support::{Lexeme, lexemes};
 
-fn category(kind: TokenKind) -> Option<&'static str> {
-    Some(match kind {
-        TokenKind::EndOfFile => return None,
-        TokenKind::Keyword(_) => "keyword",
-        TokenKind::Name => "name",
-        TokenKind::Number => "number",
+/// Returns Luau's name for a kind of token.
+fn luau_name(kind: TokenKind) -> String {
+    let name = match kind {
+        TokenKind::EndOfFile => "Eof",
+        TokenKind::Comment => "Comment",
+        TokenKind::BlockComment => "BlockComment",
+        TokenKind::Name => "Name",
+        TokenKind::Number => "Number",
+        TokenKind::RawString => "RawString",
+        TokenKind::QuotedString => "QuotedString",
+        TokenKind::InterpolatedStringStart => "InterpStringBegin",
+        TokenKind::InterpolatedStringMiddle => "InterpStringMid",
+        TokenKind::InterpolatedStringEnd => "InterpStringEnd",
+        TokenKind::InterpolatedStringSimple => "InterpStringSimple",
+        TokenKind::Attribute => "Attribute",
+        TokenKind::MalformedString => "BrokenString",
+        TokenKind::MalformedComment => "BrokenComment",
+        TokenKind::InvalidUnicode => "BrokenUnicode",
+        TokenKind::InvalidInterpolationDoubleBrace => "BrokenInterpDoubleBrace",
+        TokenKind::InvalidCharacter { byte } => return char::from(byte).to_string(),
 
-        TokenKind::RawString
-        | TokenKind::QuotedString
-        | TokenKind::InterpolatedStringStart
-        | TokenKind::InterpolatedStringMiddle
-        | TokenKind::InterpolatedStringEnd
-        | TokenKind::InterpolatedStringSimple
-        | TokenKind::MalformedString
-        | TokenKind::InvalidInterpolationDoubleBrace => "string",
+        TokenKind::Keyword(keyword) => {
+            let spelling = String::from_utf8_lossy(keyword.bytes());
+            let (initial, rest) = spelling.split_at(1);
 
-        TokenKind::Comment | TokenKind::BlockComment | TokenKind::MalformedComment => "comment",
-        TokenKind::Attribute | TokenKind::Symbol(Symbol::AttributeOpen) => "attribute",
-        TokenKind::InvalidUnicode | TokenKind::InvalidCharacter { .. } => "error",
-        TokenKind::Symbol(_) => "symbol",
-    })
+            return format!("Reserved{}{rest}", initial.to_ascii_uppercase());
+        }
+
+        TokenKind::Symbol(symbol) => match symbol {
+            Symbol::Equal => "Equal",
+            Symbol::LessThanOrEqual => "LessEqual",
+            Symbol::GreaterThanOrEqual => "GreaterEqual",
+            Symbol::NotEqual => "NotEqual",
+            Symbol::Concatenate => "Dot2",
+            Symbol::Ellipsis => "Dot3",
+            Symbol::Arrow => "SkinnyArrow",
+            Symbol::DoubleColon => "DoubleColon",
+            Symbol::FloorDivide => "FloorDiv",
+            Symbol::AddAssignment => "AddAssign",
+            Symbol::SubtractAssignment => "SubAssign",
+            Symbol::MultiplyAssignment => "MulAssign",
+            Symbol::DivideAssignment => "DivAssign",
+            Symbol::FloorDivideAssignment => "FloorDivAssign",
+            Symbol::ModuloAssignment => "ModAssign",
+            Symbol::PowerAssignment => "PowAssign",
+            Symbol::ConcatenateAssignment => "ConcatAssign",
+            Symbol::AttributeOpen => "AttributeOpen",
+            _ => return String::from_utf8_lossy(symbol.bytes()).into_owned(),
+        },
+    };
+
+    name.to_owned()
 }
 
 fn report(kind: &str, failures: &[String]) {
@@ -90,8 +121,8 @@ fn tokens() {
 
                 let span = token.span();
 
-                category(token.kind)
-                    .map(|group| (group.to_owned(), lines.range(span.start, span.end)))
+                (token.kind != TokenKind::EndOfFile)
+                    .then(|| (luau_name(token.kind), lines.range(span.start, span.end)))
             })
             .collect();
 
@@ -218,8 +249,8 @@ fn without_semicolon(source: &[u8], end: usize) -> usize {
 ///
 /// In Luau, a statement's location includes its trailing `;`, `elseif` nests another `if`,
 /// attributes and visibility precede function locations, method and dotted function names have no
-/// node of their own, a function type ends before a suffix on its parenthesized return, and
-/// declaration methods synthesize function types.
+/// node of their own, a function type ends before a suffix on its parenthesized return, as does
+/// the alias it belongs to, and declaration methods synthesize function types.
 fn matches(
     kind: &str,
     location: Range,
@@ -249,6 +280,11 @@ fn matches(
             index.starts(start, &[Tag::TypeFunction])
                 || index.ends(end, &[Tag::TypeFunction])
                 || source[lines.offset(start)..].starts_with(b"function")
+        }
+
+        "AstStatTypeAlias" => {
+            source[offset..].starts_with(b"?")
+                && index.spans((start, lines.position(offset + 1)), allowed)
         }
 
         _ => false,
