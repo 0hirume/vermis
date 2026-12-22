@@ -1,0 +1,51 @@
+use crate::token::Symbol;
+
+/// Returns the longest symbol that starts `bytes`.
+pub(super) const fn symbol(bytes: &[u8]) -> Option<Symbol> {
+    Some(match bytes {
+        [b'.', b'.', b'.', ..] => Symbol::Ellipsis,
+        [b'.', b'.', b'=', ..] => Symbol::ConcatenateAssignment,
+        [b'/', b'/', b'=', ..] => Symbol::FloorDivideAssignment,
+
+        [b'.', b'.', ..] => Symbol::Concatenate,
+        [b'/', b'/', ..] => Symbol::FloorDivide,
+        [b':', b':', ..] => Symbol::DoubleColon,
+        [b'-', b'>', ..] => Symbol::Arrow,
+        [b'=', b'=', ..] => Symbol::Equal,
+        [b'~', b'=', ..] => Symbol::NotEqual,
+        [b'<', b'=', ..] => Symbol::LessThanOrEqual,
+        [b'>', b'=', ..] => Symbol::GreaterThanOrEqual,
+        [b'+', b'=', ..] => Symbol::AddAssignment,
+        [b'-', b'=', ..] => Symbol::SubtractAssignment,
+        [b'*', b'=', ..] => Symbol::MultiplyAssignment,
+        [b'/', b'=', ..] => Symbol::DivideAssignment,
+        [b'%', b'=', ..] => Symbol::ModuloAssignment,
+        [b'^', b'=', ..] => Symbol::PowerAssignment,
+
+        [b'(', ..] => Symbol::LeftParenthesis,
+        [b')', ..] => Symbol::RightParenthesis,
+        [b'{', ..] => Symbol::LeftBrace,
+        [b'}', ..] => Symbol::RightBrace,
+        [b'[', ..] => Symbol::LeftBracket,
+        [b']', ..] => Symbol::RightBracket,
+        [b',', ..] => Symbol::Comma,
+        [b';', ..] => Symbol::Semicolon,
+        [b':', ..] => Symbol::Colon,
+        [b'.', ..] => Symbol::Dot,
+        [b'+', ..] => Symbol::Add,
+        [b'-', ..] => Symbol::Subtract,
+        [b'*', ..] => Symbol::Multiply,
+        [b'/', ..] => Symbol::Divide,
+        [b'%', ..] => Symbol::Modulo,
+        [b'^', ..] => Symbol::Power,
+        [b'#', ..] => Symbol::Length,
+        [b'=', ..] => Symbol::Assignment,
+        [b'<', ..] => Symbol::LessThan,
+        [b'>', ..] => Symbol::GreaterThan,
+        [b'?', ..] => Symbol::QuestionMark,
+        [b'&', ..] => Symbol::Ampersand,
+        [b'|', ..] => Symbol::Pipe,
+        [b'~', ..] => Symbol::Tilde,
+        _ => return None,
+    })
+}

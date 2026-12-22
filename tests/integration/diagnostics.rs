@@ -1,13 +1,14 @@
 //! Diagnostic ordering and source range tests.
 
 use vermis::token::Span;
-use vermis::tree::{Diagnostic, Tree};
+use vermis::tree::Diagnostic;
 
-use crate::support::check;
+use crate::support::fixtures::Fixture;
+use crate::support::{accepted, check, fixture, fixtures, messages, rejected};
 
 #[test]
 fn diagnostics_preserve_emission_order() {
-    let tree = check(include_bytes!("../fixtures/diagnostics/emission.luau"));
+    let tree = check(fixture!("diagnostics/emission"));
 
     assert_eq!(
         tree.diagnostics,
@@ -32,7 +33,7 @@ fn diagnostics_preserve_emission_order() {
 fn nested_diagnostics_keep_source_order() {
     for (source, expected) in [
         (
-            include_bytes!("../fixtures/diagnostics/order/later.luau").as_slice(),
+            fixture!("diagnostics/order/later"),
             [
                 "statement follows a block-ending statement",
                 "malformed number",
@@ -40,7 +41,7 @@ fn nested_diagnostics_keep_source_order() {
             .as_slice(),
         ),
         (
-            include_bytes!("../fixtures/diagnostics/order/return.luau").as_slice(),
+            fixture!("diagnostics/order/return"),
             [
                 "malformed number",
                 "statement follows a block-ending statement",
@@ -49,7 +50,7 @@ fn nested_diagnostics_keep_source_order() {
             .as_slice(),
         ),
         (
-            include_bytes!("../fixtures/diagnostics/order/middle.luau").as_slice(),
+            fixture!("diagnostics/order/middle"),
             [
                 "statement follows a block-ending statement",
                 "malformed number",
@@ -64,13 +65,9 @@ fn nested_diagnostics_keep_source_order() {
 
 #[test]
 fn diagnostic_spans_track_source_offsets() {
-    let original = check(include_bytes!(
-        "../fixtures/diagnostics/offsets/original.luau"
-    ));
+    let original = check(fixture!("diagnostics/offsets/original"));
 
-    let shifted = check(include_bytes!(
-        "../fixtures/diagnostics/offsets/shifted.luau"
-    ));
+    let shifted = check(fixture!("diagnostics/offsets/shifted"));
 
     assert_eq!(
         messages(&original),
@@ -102,14 +99,7 @@ fn diagnostic_spans_track_source_offsets() {
 
 #[test]
 fn incomplete_syntax_has_zero_width_diagnostics() {
-    let tree = check(include_bytes!("../fixtures/diagnostics/incomplete.luau"));
-
-    assert!(
-        !tree.diagnostics.is_empty(),
-        "{:?}: {:?}",
-        tree.source,
-        tree.diagnostics
-    );
+    let tree = rejected(fixture!("diagnostics/incomplete"));
 
     assert!(
         tree.diagnostics
@@ -117,21 +107,12 @@ fn incomplete_syntax_has_zero_width_diagnostics() {
             .any(|diagnostic| diagnostic.span.is_empty())
     );
 
-    let tree = check(include_bytes!("../fixtures/diagnostics/completed.luau"));
-
-    assert!(
-        tree.diagnostics.is_empty(),
-        "{:?}: {:?}",
-        tree.source,
-        tree.diagnostics
-    );
+    accepted(fixture!("diagnostics/completed"));
 }
 
 #[test]
 fn identical_messages_at_distinct_anchors_remain_independent() {
-    let original = check(include_bytes!(
-        "../fixtures/diagnostics/anchors/original.luau"
-    ));
+    let original = check(fixture!("diagnostics/anchors/original"));
 
     assert_eq!(
         messages(&original),
@@ -147,30 +128,19 @@ fn identical_messages_at_distinct_anchors_remain_independent() {
 
     assert_ne!(records[0].span.start, records[1].span.start);
 
-    let repaired = check(include_bytes!(
-        "../fixtures/diagnostics/anchors/repaired.luau"
-    ));
+    let repaired = check(fixture!("diagnostics/anchors/repaired"));
 
     assert_eq!(messages(&repaired), ["malformed number"]);
     assert_eq!(repaired.diagnostics[0].span, records[1].span);
 
-    let tree = check(include_bytes!(
-        "../fixtures/diagnostics/anchors/completed.luau"
-    ));
-
-    assert!(
-        tree.diagnostics.is_empty(),
-        "{:?}: {:?}",
-        tree.source,
-        tree.diagnostics
-    );
+    accepted(fixture!("diagnostics/anchors/completed"));
 }
 
 #[test]
 fn scope_diagnostics_follow_name_resolution() {
     for (source, expected) in [
         (
-            include_bytes!("../fixtures/diagnostics/scope/constant.luau").as_slice(),
+            fixture!("diagnostics/scope/constant"),
             [
                 "constants cannot be reassigned",
                 "constants cannot be reassigned",
@@ -178,7 +148,7 @@ fn scope_diagnostics_follow_name_resolution() {
             .as_slice(),
         ),
         (
-            include_bytes!("../fixtures/diagnostics/scope/type.luau").as_slice(),
+            fixture!("diagnostics/scope/type"),
             [
                 "type functions cannot reference outer locals",
                 "type functions cannot reference outer locals",
@@ -186,7 +156,7 @@ fn scope_diagnostics_follow_name_resolution() {
             .as_slice(),
         ),
         (
-            include_bytes!("../fixtures/diagnostics/scope/export.luau").as_slice(),
+            fixture!("diagnostics/scope/export"),
             [
                 "duplicate export",
                 "only top-level statements can be exported",
@@ -199,9 +169,13 @@ fn scope_diagnostics_follow_name_resolution() {
     }
 }
 
-fn messages(tree: &Tree<'_>) -> Vec<&'static str> {
-    tree.diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.message)
-        .collect()
+#[test]
+fn excess_initializers_are_reported_once() {
+    for Fixture { name, source } in fixtures("diagnostics/initializers") {
+        assert_eq!(
+            messages(&check(&source)),
+            ["too many constant initializers"],
+            "{name}"
+        );
+    }
 }

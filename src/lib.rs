@@ -15,4 +15,4 @@ pub mod token;
 /// Indexed syntax storage.
 pub mod tree;
 
-pub use self::parser::parse;
+pub use self::parser::{parse, parse_with};

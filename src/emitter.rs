@@ -1,11 +1,12 @@
 //! Typed Luau output using existing syntax and fixed token kinds.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::{iter, ptr};
 
-use crate::lexer::Lexer;
-use crate::token::{Keyword, Span, Symbol, TokenKind};
-use crate::tree::{NodeIndex, TokenIndex, Tree};
+use crate::lexer;
+use crate::token::{Keyword, Span, Symbol, Token, TokenKind};
+use crate::tree::Tree;
 
 /// Line ending used for emitted newlines.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -64,34 +65,54 @@ impl<'source> Emitter<'source> {
         self.append(TokenKind::Symbol(symbol), symbol.bytes(), None);
     }
 
-    /// Emits an original token without changing its spelling.
-    pub fn token(&mut self, tree: &Tree<'source>, index: TokenIndex) {
-        let token = *tree.token(index);
+    /// Emits an original token or comment without changing its spelling.
+    pub fn token(&mut self, tree: &Tree<'source>, token: Token) {
+        let span = token.span();
 
-        if token.kind == TokenKind::EndOfFile {
-            return;
-        }
-
-        let bytes = token.bytes(tree.source);
-
-        if token.kind == TokenKind::Whitespace {
-            self.write(bytes);
-            self.separated |= !bytes.is_empty();
-
-            self.line_break_since_previous |=
-                bytes.iter().any(|byte| matches!(*byte, b'\r' | b'\n'));
-        } else {
-            self.append(token.kind, bytes, Some((tree.source, token.span)));
-        }
+        self.append(
+            token.kind,
+            span.bytes(tree.source),
+            Some((tree.source, span)),
+        );
     }
 
-    /// Emits a node's original source, including trivia within its token range.
-    pub fn node(&mut self, tree: &Tree<'source>, index: NodeIndex) {
-        let node = tree.node(index);
+    /// Emits the tokens, comments and whitespace in a byte range that splits none of them.
+    pub fn source(&mut self, tree: &Tree<'source>, range: Range<usize>) {
+        let within = |tokens: &[Token]| {
+            let start = tokens.partition_point(|token| token.span().start < range.start);
+            let end = tokens.partition_point(|token| token.span().start < range.end);
 
-        for position in node.tokens.start.get()..node.tokens.end.get() {
-            self.token(tree, TokenIndex::new(position));
+            start..end
+        };
+
+        let tokens = &tree.tokens[within(&tree.tokens)];
+        let mut comments = tree.comments[within(&tree.comments)].iter().peekable();
+        let mut tokens = tokens.iter().peekable();
+        let mut end = range.start;
+
+        while let Some(token) = comments
+            .next_if(|comment| {
+                tokens
+                    .peek()
+                    .is_none_or(|token| comment.span().start < token.span().start)
+            })
+            .or_else(|| tokens.next())
+        {
+            let span = token.span();
+            self.whitespace(&tree.source[end..span.start]);
+            self.token(tree, *token);
+            end = span.end;
         }
+
+        self.whitespace(&tree.source[end..range.end]);
+    }
+
+    /// Emits original whitespace.
+    pub fn whitespace(&mut self, bytes: &[u8]) {
+        self.write(bytes);
+        self.separated |= !bytes.is_empty();
+
+        self.line_break_since_previous |= bytes.iter().any(|byte| matches!(*byte, b'\r' | b'\n'));
     }
 
     /// Emits the requested number of spaces.
@@ -159,10 +180,7 @@ impl<'source> Emitter<'source> {
                 joined.extend_from_slice(previous.bytes);
                 joined.extend_from_slice(bytes);
 
-                if Lexer::new(&joined)
-                    .next()
-                    .is_some_and(|token| token.span.end != previous.bytes.len())
-                {
+                if lexer::length(&joined) != previous.bytes.len() {
                     self.spaces(1);
                 }
             }

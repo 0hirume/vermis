@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 
 /// Zero-based line and byte column.
 pub(crate) type Position = (usize, usize);
@@ -48,11 +49,10 @@ fn mutate(fields: &[&str]) -> Vec<u8> {
     }
 }
 
-/// Reads every oracle record.
-///
-/// # Panics
-/// Panics if the oracle reference is missing or malformed.
-pub(crate) fn records() -> Vec<Record> {
+/// Every oracle record.
+pub(crate) static RECORDS: LazyLock<Vec<Record>> = LazyLock::new(records);
+
+fn records() -> Vec<Record> {
     let mut result = Vec::new();
 
     for set in ["files", "snippets"] {

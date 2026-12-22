@@ -4,8 +4,10 @@ use std::fs;
 use std::path::Path;
 
 use vermis::emitter::{Emitter, LineEnding};
+use vermis::token::Span;
+use vermis::tree::{NodeKind, Tree};
 
-use crate::support::check;
+use crate::support::{Lexeme, check, lexemes};
 
 #[test]
 fn upstream_programs() {
@@ -34,16 +36,30 @@ fn upstream_programs() {
         }
 
         let mut emitter = Emitter::from_tree(&tree, LineEnding::LineFeed);
-        emitter.node(&tree, tree.root);
+
+        for lexeme in lexemes(&source, &tree.tokens, &tree.comments) {
+            match lexeme {
+                Lexeme::Token(token) => emitter.token(&tree, token),
+                Lexeme::Whitespace(bytes) => emitter.whitespace(bytes),
+            }
+        }
+
         let output = emitter.finish();
         assert_eq!(output.as_ref(), source, "{}", path.display());
 
         let reparsed = check(&output);
         assert_eq!(reparsed.tokens, tree.tokens, "{}", path.display());
-        assert_eq!(reparsed.nodes, tree.nodes, "{}", path.display());
-        assert_eq!(reparsed.lists, tree.lists, "{}", path.display());
+        assert_eq!(reparsed.comments, tree.comments, "{}", path.display());
+        assert_eq!(syntax(&reparsed), syntax(&tree), "{}", path.display());
         assert_eq!(reparsed.diagnostics, tree.diagnostics, "{}", path.display());
     }
 
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn syntax(tree: &Tree<'_>) -> Vec<(NodeKind, Span)> {
+    tree.nodes()
+        .map(|index| tree.node(index))
+        .map(|node| (node.kind(), node.span()))
+        .collect()
 }

@@ -1,475 +1,546 @@
-//! Named syntax field tests.
+//! Trees of valid source, and which source is valid.
 
-use std::fs;
+use vermis::tree::{NodeKind, Tag};
 
-use vermis::tree::NodeKind;
-
-use crate::support::{check, first};
-
-const SOURCES: &[&[u8]] = &[
-    include_bytes!("../fixtures/syntax/fields/assignments.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/method.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/functions.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/condition.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/loops.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/iteration.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/exports.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/declaration.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/external.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/class.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/generics.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/combination.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/types.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/expressions.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/conditional.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/constructors.luau").as_slice(),
-    include_bytes!("../fixtures/syntax/fields/attributes.luau").as_slice(),
-];
+use crate::support::fixtures::Fixture;
+use crate::support::{accepted, check, fields, first, fixture, fixtures, spelling};
 
 #[test]
-fn named_statements_and_expressions() {
-    let tree = check(include_bytes!("../fixtures/syntax/statements.luau"));
+fn valid_syntax_is_accepted() {
+    for Fixture { name, source } in fixtures("accepted") {
+        let tree = check(&source);
 
-    assert!(
-        tree.diagnostics.is_empty(),
-        "{:?}: {:?}",
-        tree.source,
-        tree.diagnostics
+        assert!(
+            tree.diagnostics.is_empty(),
+            "{name}: {:?}",
+            tree.diagnostics
+        );
+    }
+}
+
+#[test]
+fn invalid_syntax_is_rejected() {
+    for Fixture { name, source } in fixtures("rejected") {
+        assert!(!check(&source).diagnostics.is_empty(), "accepted {name}");
+    }
+}
+
+#[test]
+fn every_kind_is_covered() {
+    let sources = fixtures("syntax/kinds");
+
+    let seen: Vec<_> = sources
+        .iter()
+        .flat_map(|fixture| {
+            let tree = check(&fixture.source);
+
+            tree.nodes()
+                .map(|index| tree.node(index).tag())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    for tag in Tag::ALL {
+        assert!(seen.contains(tag), "no fixture has {tag:?}");
+    }
+}
+
+#[test]
+fn operators_bind_by_precedence() {
+    for (source, expected) in [
+        (fixture!("syntax/precedence/addition"), ["a", "+", "b * c"]),
+        (
+            fixture!("syntax/precedence/subtraction"),
+            ["a - b", "-", "c"],
+        ),
+        (
+            fixture!("syntax/precedence/exponentiation"),
+            ["a", "^", "b ^ c"],
+        ),
+        (
+            fixture!("syntax/precedence/concatenation"),
+            ["a", "..", "b .. c"],
+        ),
+        (
+            fixture!("syntax/precedence/disjunction"),
+            ["a", "or", "b and c"],
+        ),
+    ] {
+        let tree = accepted(source);
+
+        let (left, operator, right) = fields!(
+            tree,
+            first(&tree, Tag::Binary),
+            Binary {
+                left,
+                operator,
+                right
+            }
+        );
+
+        let actual = [tree.text(left), spelling(&tree, operator), tree.text(right)];
+        assert_eq!(actual, expected.map(str::as_bytes));
+    }
+
+    let tree = accepted(fixture!("syntax/precedence/negation"));
+    let operand = fields!(tree, first(&tree, Tag::Unary), Unary { operand });
+    assert_eq!(tree.node(operand).tag(), Tag::Binary);
+}
+
+#[test]
+fn list_entries_keep_their_separators() {
+    let tree = accepted(fixture!("syntax/lists/return"));
+    let values = fields!(tree, first(&tree, Tag::Return), Return { values });
+
+    let entries: Vec<_> = tree
+        .list(values)
+        .iter()
+        .map(|entry| {
+            let separator = entry.separator.map(|token| spelling(&tree, token));
+
+            (tree.text(entry.node), separator)
+        })
+        .collect();
+
+    assert_eq!(
+        entries,
+        [
+            (b"first".as_slice(), Some(b",".as_slice())),
+            (b"second".as_slice(), Some(b",".as_slice())),
+            (b"third".as_slice(), None),
+        ]
+    );
+}
+
+#[test]
+fn conditions_bind_names() {
+    for Fixture { name, source } in fixtures("syntax/conditions/bindings") {
+        let tree = accepted(&source);
+
+        let bindings: Vec<_> = tree
+            .nodes()
+            .filter_map(|index| {
+                let (is_constant, bindings, values) = match tree.node(index).kind() {
+                    NodeKind::Local {
+                        bindings, values, ..
+                    } => (false, bindings, values),
+
+                    NodeKind::Constant {
+                        bindings, values, ..
+                    } => (true, bindings, values),
+
+                    _ => return None,
+                };
+
+                let ([binding], [value]) = (tree.list(bindings), tree.list(values)) else {
+                    panic!("expected one binding and value in {name}");
+                };
+
+                Some((is_constant, tree.text(binding.node), tree.text(value.node)))
+            })
+            .collect();
+
+        assert_eq!(
+            bindings,
+            [
+                (false, b"first: number".as_slice(), b"value".as_slice()),
+                (true, b"second".as_slice(), b"other".as_slice())
+            ],
+            "{name}"
+        );
+    }
+
+    for Fixture { name, source } in fixtures("syntax/conditions/context") {
+        let tree = accepted(&source);
+        let mut tags = tree.nodes().map(|index| tree.node(index).tag());
+
+        assert!(tags.all(|tag| tag != Tag::Constant), "{name}");
+    }
+}
+
+#[test]
+fn attributes_belong_to_the_whole_declaration() {
+    for (attributes, export, constant) in [
+        (
+            "@native",
+            fixture!("syntax/attributes/export/native"),
+            fixture!("syntax/attributes/constant/native"),
+        ),
+        (
+            "@[native, deprecated({reason = 'old'})]",
+            fixture!("syntax/attributes/export/group"),
+            fixture!("syntax/attributes/constant/group"),
+        ),
+        (
+            "@[deprecated {reason = 'old'}]",
+            fixture!("syntax/attributes/export/table"),
+            fixture!("syntax/attributes/constant/table"),
+        ),
+        (
+            "@[native 'message']",
+            fixture!("syntax/attributes/export/string"),
+            fixture!("syntax/attributes/constant/string"),
+        ),
+        (
+            "@[native [[message]]]",
+            fixture!("syntax/attributes/export/long"),
+            fixture!("syntax/attributes/constant/long"),
+        ),
+    ] {
+        let tree = accepted(export);
+        let node = first(&tree, Tag::Export);
+
+        let (found, declaration) = fields!(
+            tree,
+            node,
+            Export {
+                attributes,
+                declaration
+            }
+        );
+
+        assert_eq!(tree.text(node), export);
+        assert_eq!(declaration, first(&tree, Tag::Function));
+
+        let found = found.expect("export attributes");
+        assert_eq!(tree.text(found), attributes.as_bytes());
+
+        let tree = accepted(constant);
+        let node = first(&tree, Tag::Function);
+        let (found, prefix) = fields!(tree, node, Function { attributes, prefix });
+        assert_eq!(tree.text(node), constant);
+
+        for tag in [Tag::Generics, Tag::Parameters, Tag::Returns, Tag::Block] {
+            assert!(
+                tree.node(node)
+                    .children()
+                    .any(|child| tree.node(child).tag() == tag)
+            );
+        }
+
+        assert_eq!(spelling(&tree, prefix.expect("function prefix")), b"const");
+
+        let found = found.expect("function attributes");
+        assert_eq!(tree.text(found), attributes.as_bytes());
+    }
+}
+
+#[test]
+fn functions_keep_every_part() {
+    let tree = accepted(fixture!("syntax/statements"));
+    let export = first(&tree, Tag::Export);
+
+    let (attributes, declaration) = fields!(
+        tree,
+        export,
+        Export {
+            attributes,
+            declaration
+        }
     );
 
-    let NodeKind::Root { block, .. } = tree.node(tree.root).kind else {
-        panic!("expected root node");
-    };
+    assert_eq!(tree.text(attributes.expect("attributes")), b"@native");
 
-    let NodeKind::Block { statements } = &tree.node(block).kind else {
-        panic!("expected block node");
-    };
-
-    assert_eq!(tree.list(statements).len(), 1);
-
-    let NodeKind::Export {
-        attributes,
+    let (name, generics, parameters, returns, body) = fields!(
+        tree,
         declaration,
-        ..
-    } = tree.node(tree.list(statements)[0].node).kind
-    else {
-        panic!("expected export node");
-    };
-
-    assert_eq!(
-        tree.text(attributes.expect("expected export attributes")),
-        b"@native"
+        Function {
+            name,
+            generics,
+            parameters,
+            returns,
+            body
+        }
     );
 
-    let NodeKind::Function {
-        name,
-        generics,
-        parameters,
-        returns,
-        body,
-        ..
-    } = tree.node(declaration).kind
-    else {
-        panic!("expected function node");
-    };
-
-    assert_eq!(
-        tree.text(name.expect("expected function name")),
-        b"identity"
-    );
-
-    assert_eq!(tree.text(generics.expect("expected generics")), b"<T>");
+    assert_eq!(tree.text(name.expect("name")), b"identity");
+    assert_eq!(tree.text(generics.expect("generics")), b"<T>");
     assert_eq!(tree.text(parameters), b"(value: T)");
 
-    let NodeKind::Returns { annotation, .. } =
-        tree.node(returns.expect("expected return annotation")).kind
-    else {
-        panic!("expected returns node");
-    };
-
+    let annotation = fields!(tree, returns.expect("returns"), Returns { annotation });
     assert_eq!(tree.text(annotation), b"T");
 
-    let NodeKind::Block { statements } = &tree.node(body.expect("expected function body")).kind
-    else {
-        panic!("expected block node");
+    let statements = fields!(tree, body.expect("body"), Block { statements });
+    assert_eq!(statements.len(), 3);
+}
+
+#[test]
+fn exported_functions_have_plain_names() {
+    for Fixture { name: file, source } in fixtures("syntax/exports") {
+        let tree = accepted(&source);
+        let declaration = fields!(tree, first(&tree, Tag::Export), Export { declaration });
+        let name = fields!(tree, declaration, Function { name }).expect("function name");
+
+        assert_eq!(tree.node(name).tag(), Tag::Name, "{file}");
+        assert_eq!(tree.text(name), b"identity", "{file}");
+    }
+}
+
+#[test]
+fn assignments_keep_targets_and_values() {
+    let tree = accepted(fixture!("syntax/statements"));
+    let (bindings, values) = fields!(tree, first(&tree, Tag::Local), Local { bindings, values });
+
+    let ([binding], [value]) = (tree.list(bindings), tree.list(values)) else {
+        panic!("expected one binding and value");
     };
 
-    assert_eq!(tree.list(statements).len(), 3);
-    let local = first(&tree, |kind| matches!(kind, NodeKind::Local { .. }));
-
-    let NodeKind::Local {
-        bindings, values, ..
-    } = &tree.node(local).kind
-    else {
-        panic!("expected local node");
-    };
-
-    assert_eq!(tree.list(bindings).len(), 1);
-
-    let NodeKind::Binding {
-        name, annotation, ..
-    } = tree.node(tree.list(bindings)[0].node).kind
-    else {
-        panic!("expected binding node");
-    };
-
+    let (name, annotation) = fields!(tree, binding.node, Binding { name, annotation });
     assert_eq!(tree.text(name), b"copy");
     assert!(annotation.is_none());
-    assert_eq!(tree.list(values).len(), 1);
 
-    let NodeKind::Binary {
-        left,
-        operator,
-        right,
-    } = tree.node(tree.list(values)[0].node).kind
-    else {
-        panic!("expected binary node");
-    };
+    let (left, operator, right) = fields!(
+        tree,
+        value.node,
+        Binary {
+            left,
+            operator,
+            right
+        }
+    );
 
     assert_eq!(tree.text(left), b"value");
-    assert_eq!(tree.token(operator).bytes(tree.source), b"+");
+    assert_eq!(spelling(&tree, operator), b"+");
     assert_eq!(tree.text(right), b"1");
 
-    let assignment = first(&tree, |kind| {
-        matches!(kind, NodeKind::CompoundAssignment { .. })
-    });
-
-    let NodeKind::CompoundAssignment {
-        target,
-        operator,
-        value,
-    } = tree.node(assignment).kind
-    else {
-        panic!("expected compound assignment node");
-    };
+    let (target, operator, value) = fields!(
+        tree,
+        first(&tree, Tag::CompoundAssignment),
+        CompoundAssignment {
+            target,
+            operator,
+            value
+        }
+    );
 
     assert_eq!(tree.text(target), b"copy");
-    assert_eq!(tree.token(operator).bytes(tree.source), b"+=");
+    assert_eq!(spelling(&tree, operator), b"+=");
     assert_eq!(tree.text(value), b"2");
 }
 
 #[test]
-fn named_types_and_calls() {
-    let tree = check(include_bytes!("../fixtures/syntax/types.luau"));
+fn superclasses_are_references() {
+    for (directory, tag, expected) in [
+        ("syntax/classes/name", Tag::Name, "Parent"),
+        ("syntax/classes/field", Tag::Field, "classes.Parent"),
+        ("syntax/classes/string", Tag::Index, "classes['Parent']"),
+        ("syntax/classes/call", Tag::Index, "classes[select(name)]"),
+    ] {
+        for Fixture { name, source } in fixtures(directory) {
+            let tree = accepted(&source);
+            let superclass = fields!(tree, first(&tree, Tag::Extends), Extends { superclass });
 
-    assert!(
-        tree.diagnostics.is_empty(),
-        "{:?}: {:?}",
-        tree.source,
-        tree.diagnostics
+            assert_eq!(tree.node(superclass).tag(), tag, "{name}");
+            assert_eq!(tree.text(superclass), expected.as_bytes(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn methods_keep_their_attributes() {
+    for (expected, source) in [
+        ("@checked", fixture!("syntax/classes/attributes/single")),
+        (
+            "@[checked, deprecated({reason = 'old'})]",
+            fixture!("syntax/classes/attributes/group"),
+        ),
+    ] {
+        let tree = accepted(source);
+        let method = first(&tree, Tag::Function);
+        let (attributes, name) = fields!(tree, method, Function { attributes, name });
+        let attributes = attributes.expect("method attributes");
+
+        assert_eq!(tree.text(attributes), expected.as_bytes());
+        assert_eq!(tree.text(name.expect("method name")), b"get");
+    }
+}
+
+#[test]
+fn table_types_keep_access_modifiers() {
+    for (expected, array, sources) in [
+        (
+            "read",
+            fixture!("syntax/access/read/array"),
+            [
+                (Tag::TypeField, fixture!("syntax/access/read/name")),
+                (Tag::TypeField, fixture!("syntax/access/read/external")),
+                (Tag::TypeField, fixture!("syntax/access/read/string")),
+                (Tag::TypeIndexer, fixture!("syntax/access/read/indexer")),
+            ],
+        ),
+        (
+            "write",
+            fixture!("syntax/access/write/array"),
+            [
+                (Tag::TypeField, fixture!("syntax/access/write/name")),
+                (Tag::TypeField, fixture!("syntax/access/write/external")),
+                (Tag::TypeField, fixture!("syntax/access/write/string")),
+                (Tag::TypeIndexer, fixture!("syntax/access/write/indexer")),
+            ],
+        ),
+    ] {
+        let tree = accepted(array);
+        let table = first(&tree, Tag::TypeTable);
+        let (access, element) = fields!(tree, table, TypeTable { access, element });
+
+        assert_eq!(
+            spelling(&tree, access.expect("array access")),
+            expected.as_bytes()
+        );
+
+        assert_eq!(tree.text(element.expect("array element")), b"number");
+
+        for (tag, source) in sources {
+            let tree = accepted(source);
+
+            let (NodeKind::TypeField { access, .. } | NodeKind::TypeIndexer { access, .. }) =
+                tree.node(first(&tree, tag)).kind()
+            else {
+                unreachable!("only fields and indexers are listed");
+            };
+
+            assert_eq!(
+                spelling(&tree, access.expect("field access")),
+                expected.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_type_arguments_are_kept() {
+    for Fixture { name, source } in fixtures("syntax/arguments/empty") {
+        let tree = accepted(&source);
+        let node = first(&tree, Tag::TypeArguments);
+        let arguments = fields!(tree, node, TypeArguments { arguments });
+
+        assert!(arguments.is_empty(), "{name}");
+        assert_eq!(tree.text(node), b"<>", "{name}");
+    }
+}
+
+#[test]
+fn types_nest_by_kind() {
+    let tree = accepted(fixture!("syntax/nested/structure"));
+
+    for tag in [
+        Tag::TypeAlias,
+        Tag::Generics,
+        Tag::TypeTable,
+        Tag::TypeField,
+        Tag::TypeOptional,
+        Tag::TypeFunction,
+        Tag::TypePack,
+    ] {
+        first(&tree, tag);
+    }
+
+    let tree = accepted(fixture!("syntax/nested/instantiation"));
+    let callee = fields!(tree, first(&tree, Tag::Call), Call { callee });
+    assert_eq!(tree.node(callee).tag(), Tag::Instantiate);
+}
+
+#[test]
+fn table_types_keep_their_fields() {
+    let tree = accepted(fixture!("syntax/types"));
+
+    let (name, generics, annotation) = fields!(
+        tree,
+        first(&tree, Tag::TypeAlias),
+        TypeAlias {
+            name,
+            generics,
+            annotation
+        }
     );
-
-    let alias = first(&tree, |kind| matches!(kind, NodeKind::TypeAlias { .. }));
-
-    let NodeKind::TypeAlias {
-        name,
-        generics,
-        annotation,
-        ..
-    } = tree.node(alias).kind
-    else {
-        panic!("expected type alias node");
-    };
 
     assert_eq!(tree.text(name), b"Result");
+    let parameters = fields!(tree, generics.expect("generics"), Generics { parameters });
+    assert_eq!(parameters.len(), 2);
 
-    let NodeKind::Generics { parameters, .. } =
-        &tree.node(generics.expect("expected generics")).kind
-    else {
-        panic!("expected generics node");
-    };
-
-    assert_eq!(tree.list(parameters).len(), 2);
-
-    let NodeKind::TypeTable {
-        access,
-        element,
-        fields,
-        ..
-    } = &tree.node(annotation).kind
-    else {
-        panic!("expected type table node");
-    };
-
-    assert!(access.is_none() && element.is_none());
-    let fields = tree.list(fields);
-    assert_eq!(fields.len(), 2);
-
-    let NodeKind::TypeField {
-        access,
-        key,
+    let (access, element, fields) = fields!(
+        tree,
         annotation,
-        ..
-    } = tree.node(fields[0].node).kind
-    else {
-        panic!("expected type field node");
-    };
-
-    assert_eq!(
-        tree.token(access.expect("expected type access modifier"))
-            .bytes(tree.source),
-        b"read"
+        TypeTable {
+            access,
+            element,
+            fields
+        }
     );
 
-    assert_eq!(tree.text(key), b"value");
+    assert!(access.is_none() && element.is_none());
 
-    let NodeKind::TypeOptional { annotation, .. } = tree.node(annotation).kind else {
-        panic!("expected type optional node");
+    let [value, callback] = tree.list(fields) else {
+        panic!("expected two fields");
     };
 
+    let (access, key, annotation) = fields!(
+        tree,
+        value.node,
+        TypeField {
+            access,
+            key,
+            annotation
+        }
+    );
+
+    assert_eq!(spelling(&tree, access.expect("field access")), b"read");
+    assert_eq!(tree.text(key), b"value");
+    let annotation = fields!(tree, annotation, TypeOptional { annotation });
     assert_eq!(tree.text(annotation), b"T");
 
-    let NodeKind::TypeField { annotation, .. } = tree.node(fields[1].node).kind else {
-        panic!("expected type field node");
-    };
+    let annotation = fields!(tree, callback.node, TypeField { annotation });
 
-    let NodeKind::TypeFunction {
-        parameters,
-        returns,
-        ..
-    } = tree.node(annotation).kind
-    else {
-        panic!("expected type function node");
-    };
+    let (parameters, returns) = fields!(
+        tree,
+        annotation,
+        TypeFunction {
+            parameters,
+            returns
+        }
+    );
 
     assert_eq!(tree.text(parameters), b"(T)");
     assert_eq!(tree.text(returns), b"(T, Values...)");
-    let call = first(&tree, |kind| matches!(kind, NodeKind::MethodCall { .. }));
+}
 
-    let NodeKind::MethodCall {
-        receiver,
-        method,
-        instantiation,
-        arguments,
-        ..
-    } = tree.node(call).kind
-    else {
-        panic!("expected method call node");
-    };
+#[test]
+fn method_calls_keep_type_arguments() {
+    let tree = accepted(fixture!("syntax/types"));
+
+    let (receiver, method, instantiation, arguments) = fields!(
+        tree,
+        first(&tree, Tag::MethodCall),
+        MethodCall {
+            receiver,
+            method,
+            instantiation,
+            arguments
+        }
+    );
 
     assert_eq!(tree.text(receiver), b"object");
     assert_eq!(tree.text(method), b"method");
     assert_eq!(tree.text(arguments), b"(1)");
 
-    let NodeKind::InstantiationArguments { arguments, .. } = tree
-        .node(instantiation.expect("expected method instantiation"))
-        .kind
-    else {
-        panic!("expected instantiation arguments node");
-    };
+    let instantiation = instantiation.expect("type arguments");
+    let arguments = fields!(tree, instantiation, InstantiationArguments { arguments });
+    let arguments = fields!(tree, arguments, TypeArguments { arguments });
+    let argument = tree.list(arguments)[0].node;
 
-    let NodeKind::TypeArguments { arguments, .. } = &tree.node(arguments).kind else {
-        panic!("expected type arguments node");
-    };
-
-    let NodeKind::TypeName {
-        namespace,
-        name,
-        arguments,
-        ..
-    } = tree.node(tree.list(arguments)[0].node).kind
-    else {
-        panic!("expected type name node");
-    };
-
-    assert_eq!(
-        tree.text(namespace.expect("expected type namespace")),
-        b"namespace"
+    let (namespace, name, arguments) = fields!(
+        tree,
+        argument,
+        TypeName {
+            namespace,
+            name,
+            arguments
+        }
     );
 
+    assert_eq!(tree.text(namespace.expect("namespace")), b"namespace");
     assert_eq!(tree.text(name), b"Result");
 
-    let NodeKind::TypeArguments { arguments, .. } =
-        &tree.node(arguments.expect("expected type arguments")).kind
-    else {
-        panic!("expected type arguments node");
-    };
-
-    let arguments = tree.list(arguments);
-    assert!(arguments.is_empty(), "{:?}: {arguments:?}", tree.source);
-}
-
-#[test]
-fn every_kind_has_named_fields() {
-    let mut seen = Vec::new();
-
-    for source in SOURCES {
-        let tree = check(source);
-
-        assert!(
-            tree.diagnostics.is_empty(),
-            "{:?}: {:?}",
-            tree.source,
-            tree.diagnostics
-        );
-
-        seen.extend(tree.nodes.into_iter().map(|node| node.kind));
-    }
-
-    for source in [
-        include_bytes!("../fixtures/syntax/recovery/missing.luau").as_slice(),
-        include_bytes!("../fixtures/syntax/recovery/error.luau").as_slice(),
-    ] {
-        seen.extend(check(source).nodes.into_iter().map(|node| node.kind));
-    }
-
-    macro_rules! covered {
-        ($($variant:ident),+) => {
-            $(assert!(seen.iter().any(|kind| matches!(kind, NodeKind::$variant { .. })), "missing {} coverage", stringify!($variant));)+
-        };
-    }
-
-    covered!(
-        Root,
-        Block,
-        Missing,
-        Name,
-        Number,
-        String,
-        Boolean,
-        Nil,
-        Variadic,
-        Local,
-        Constant,
-        Assignment,
-        CompoundAssignment,
-        CallStatement,
-        Function,
-        FunctionName,
-        Parameters,
-        Binding,
-        Returns,
-        If,
-        Branch,
-        Else,
-        While,
-        Repeat,
-        NumericFor,
-        GenericFor,
-        Do,
-        Return,
-        Break,
-        Continue,
-        Export,
-        TypeAlias,
-        Declaration,
-        Class,
-        Property,
-        Extends,
-        Attributes,
-        AttributeGroup,
-        Attribute,
-        Arguments,
-        Generics,
-        Generic,
-        Unary,
-        Binary,
-        Group,
-        Call,
-        MethodCall,
-        Field,
-        Index,
-        Instantiate,
-        InstantiationArguments,
-        Assertion,
-        Conditional,
-        Interpolation,
-        Table,
-        TableField,
-        TypeName,
-        TypeTable,
-        TypeField,
-        TypeIndexer,
-        TypeFunction,
-        TypeGroup,
-        TypePack,
-        GenericPack,
-        VariadicType,
-        TypeParameter,
-        TypeArguments,
-        TypeUnion,
-        TypeIntersection,
-        TypeOptional,
-        TypeOf,
-        Error
-    );
-}
-
-#[test]
-fn corpus_and_recovery() {
-    for entry in fs::read_dir("vendor/oracle/reference/sources/conformance")
-        .expect("expected pinned Luau corpus")
-    {
-        let path = entry.expect("expected corpus entry").path();
-
-        if path
-            .extension()
-            .is_some_and(|extension| extension == "lua" || extension == "luau")
-        {
-            let source = fs::read(path).expect("expected readable corpus program");
-            let tree = check(&source);
-
-            assert!(
-                tree.diagnostics.is_empty(),
-                "{:?}: {:?}",
-                tree.source,
-                tree.diagnostics
-            );
-        }
-    }
-
-    for source in [
-        include_bytes!("../fixtures/syntax/recovery/corpus/binding.luau").as_slice(),
-        include_bytes!("../fixtures/syntax/recovery/corpus/string.luau").as_slice(),
-        include_bytes!("../fixtures/syntax/recovery/corpus/function.luau").as_slice(),
-        include_bytes!("../fixtures/syntax/recovery/corpus/bytes.luau").as_slice(),
-    ] {
-        check(source);
-    }
-}
-
-#[test]
-fn borrowed_lists_and_recovery() {
-    let tree = check(include_bytes!("../fixtures/syntax/lists/return.luau"));
-    let statement = first(&tree, |kind| matches!(kind, NodeKind::Return { .. }));
-
-    let NodeKind::Return { values, .. } = &tree.node(statement).kind else {
-        panic!("expected return node");
-    };
-
-    let values = tree.list(values);
-    assert_eq!(values.len(), 3);
-
-    let actual: Vec<_> = values.iter().map(|entry| tree.text(entry.node)).collect();
-
-    assert_eq!(
-        actual,
-        [
-            b"first".as_slice(),
-            b"second".as_slice(),
-            b"third".as_slice()
-        ]
-    );
-
-    assert!(values[..2].iter().all(|entry| {
-        tree.token(entry.separator.expect("expected list separator"))
-            .bytes(tree.source)
-            == b","
-    }));
-
-    assert!(values[2].separator.is_none());
-
-    for source in [
-        include_bytes!("../fixtures/syntax/recovery/lists/expression.luau").as_slice(),
-        include_bytes!("../fixtures/syntax/recovery/lists/statements.luau").as_slice(),
-    ] {
-        let tree = check(source);
-
-        assert!(
-            !tree.diagnostics.is_empty(),
-            "{:?}: {:?}",
-            tree.source,
-            tree.diagnostics
-        );
-    }
+    let nested = arguments.expect("nested type arguments");
+    assert!(fields!(tree, nested, TypeArguments { arguments }).is_empty());
 }

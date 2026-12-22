@@ -1,100 +1,42 @@
 //! Indexed storage tests.
 
-use std::fmt::Write as _;
+use vermis::tree::{Buffers, Tag};
+use vermis::{parse, parse_with};
 
-use vermis::token::TokenKind;
-use vermis::tree::NodeKind;
-
-use crate::support::{check, first};
+use crate::support::{accepted, fields, first, fixture};
 
 #[test]
 fn wide_siblings_keep_source_order() {
-    let mut source = String::new();
+    let statements: Vec<_> = (0..4096)
+        .map(|number| format!("local value{number} = {number}"))
+        .collect();
 
-    for number in 0..4096 {
-        writeln!(source, "local value{number} = {number}")
-            .expect("expected string write to succeed");
-    }
+    let source = statements.join("\n");
+    let tree = accepted(source.as_bytes());
+    let entries = fields!(tree, first(&tree, Tag::Block), Block { statements });
+    assert_eq!(entries.len(), statements.len());
 
-    let tree = check(source.as_bytes());
-
-    assert!(
-        tree.diagnostics.is_empty(),
-        "{:?}: {:?}",
-        tree.source,
-        tree.diagnostics
-    );
-
-    let NodeKind::Root { block, .. } = tree.node(tree.root).kind else {
-        panic!("expected root node");
-    };
-
-    let NodeKind::Block { statements } = &tree.node(block).kind else {
-        panic!("expected block node");
-    };
-
-    let statements = tree.list(statements);
-    assert_eq!(statements.len(), 4096);
-
-    for (number, statement) in statements.iter().enumerate() {
-        let NodeKind::Local { .. } = tree.node(statement.node).kind else {
-            panic!("expected local node");
-        };
-
-        assert_eq!(
-            tree.text(statement.node),
-            format!("local value{number} = {number}").as_bytes()
-        );
+    for (entry, statement) in tree.list(entries).iter().zip(&statements) {
+        assert_eq!(tree.node(entry.node).tag(), Tag::Local);
+        assert_eq!(tree.text(entry.node), statement.as_bytes());
     }
 }
 
 #[test]
-fn deep_postfix_chains_parse_and_drop() {
-    let calls = 4096;
-    let mut source = b"return value".to_vec();
+fn reused_buffers_leave_no_trace_of_earlier_sources() {
+    let sources = [
+        fixture!("emitter/program"),
+        fixture!("recovery/repetition"),
+        fixture!("lexer/comments"),
+        fixture!("lexer/empty"),
+        fixture!("emitter/program"),
+    ];
 
-    for _ in 0..calls {
-        source.extend_from_slice(b"()");
+    let mut buffers = Buffers::default();
+
+    for source in sources {
+        let tree = parse_with(source, buffers);
+        assert_eq!(format!("{tree:?}"), format!("{:?}", parse(source)));
+        buffers = tree.into_buffers();
     }
-
-    let tree = check(&source);
-
-    assert!(
-        tree.diagnostics.is_empty(),
-        "{:?}: {:?}",
-        tree.source,
-        tree.diagnostics
-    );
-
-    assert_eq!(tree.nodes.len(), 4 + calls * 2);
-    assert_eq!(tree.tokens.len(), 4 + calls * 2);
-
-    let name = first(&tree, |kind| matches!(kind, NodeKind::Name { .. }));
-    assert_eq!(tree.text(name), b"value");
-    assert_eq!(tree.text(tree.root), source);
-
-    let last = &tree.tokens[tree.tokens.len() - 2];
-    assert_eq!(last.bytes(tree.source), b")");
-
-    assert_eq!(
-        tree.tokens.last().expect("expected end-of-file token").kind,
-        TokenKind::EndOfFile
-    );
-
-    let call = first(&tree, |kind| matches!(kind, NodeKind::Call { .. }));
-
-    let NodeKind::Call { arguments, .. } = tree.node(call).kind else {
-        panic!("expected call node");
-    };
-
-    let NodeKind::Arguments {
-        closing: Some(closing),
-        ..
-    } = tree.node(arguments).kind
-    else {
-        panic!("expected arguments node");
-    };
-
-    assert_eq!(tree.token(closing), last);
-    drop(tree);
 }

@@ -1,38 +1,26 @@
 //! Lexer tests.
 
-use vermis::lexer::Lexer;
+use vermis::lexer::{Lexemes, lex};
 use vermis::token::{Keyword, Symbol, TokenKind};
 
-use crate::support::check;
+use crate::support::{Lexeme, check, fixture, lexemes};
 
 #[test]
-fn spans_partition_arbitrary_bytes() {
-    let source = include_bytes!("../fixtures/lexer/partition.luau");
-    let tokens = check(source).tokens;
-    let mut reconstructed = Vec::new();
-    let mut end = 0;
+fn lexemes_partition_arbitrary_bytes() {
+    let source = fixture!("lexer/partition");
 
-    for token in &tokens {
-        if token.kind == TokenKind::EndOfFile {
-            assert_eq!(token.span.start, source.len());
-            assert!(token.span.is_empty());
-            continue;
-        }
+    let reconstructed: Vec<_> = pieces(source)
+        .into_iter()
+        .flat_map(|(_, bytes)| bytes)
+        .copied()
+        .collect();
 
-        assert_eq!(token.span.start, end);
-        assert!(token.span.end > token.span.start);
-
-        reconstructed.extend_from_slice(token.bytes(source));
-        end = token.span.end;
-    }
-
-    assert_eq!(end, source.len());
     assert_eq!(reconstructed, source);
 }
 
 #[test]
 fn recognizes_longest_operators() {
-    let source = include_bytes!("../fixtures/lexer/operators.luau");
+    let source = fixture!("lexer/operators");
 
     assert_eq!(
         syntax(source),
@@ -60,7 +48,7 @@ fn recognizes_longest_operators() {
 
 #[test]
 fn recognizes_comments_and_strings() {
-    let source = include_bytes!("../fixtures/lexer/comments.luau");
+    let source = fixture!("lexer/comments");
 
     assert_eq!(
         syntax(source),
@@ -76,7 +64,7 @@ fn recognizes_comments_and_strings() {
 
 #[test]
 fn tracks_interpolated_braces() {
-    let source = include_bytes!("../fixtures/lexer/braces.luau");
+    let source = fixture!("lexer/braces");
 
     assert_eq!(
         syntax(source),
@@ -94,17 +82,17 @@ fn tracks_interpolated_braces() {
 
 #[test]
 fn handles_unicode_without_requiring_utf8() {
-    let source = include_bytes!("../fixtures/lexer/unicode/mixed.luau");
+    let source = fixture!("lexer/unicode/mixed");
     let tokens = check(source).tokens;
 
     assert_eq!(
         syntax(source),
         [
-            TokenKind::InvalidUnicode { codepoint: 0 },
-            TokenKind::InvalidUnicode { codepoint: 0 },
-            TokenKind::InvalidUnicode { codepoint: 0 },
+            TokenKind::InvalidUnicode,
+            TokenKind::InvalidUnicode,
+            TokenKind::InvalidUnicode,
             TokenKind::InvalidCharacter { byte: b'!' },
-            TokenKind::InvalidUnicode { codepoint: 0x2603 },
+            TokenKind::InvalidUnicode,
             TokenKind::QuotedString,
         ]
     );
@@ -118,7 +106,7 @@ fn handles_unicode_without_requiring_utf8() {
 
 #[test]
 fn scans_names_and_number_like_sequences() {
-    let source = include_bytes!("../fixtures/lexer/names.luau");
+    let source = fixture!("lexer/names");
 
     assert_eq!(
         syntax(source),
@@ -135,43 +123,40 @@ fn scans_names_and_number_like_sequences() {
 
 #[test]
 fn empty_and_whitespace() {
-    assert_tokens(include_bytes!("../fixtures/lexer/empty.luau"), &[]);
+    assert_tokens(fixture!("lexer/empty"), &[]);
 
-    assert_tokens(
-        include_bytes!("../fixtures/lexer/whitespace.luau"),
-        &[(TokenKind::Whitespace, b" \t\r\n\x0b\x0c")],
-    );
+    assert_pieces(fixture!("lexer/whitespace"), &[(None, b" \t\r\n\x0b\x0c")]);
 }
 
 #[test]
 fn malformed_delimiters() {
     assert_tokens(
-        include_bytes!("../fixtures/lexer/delimiters/opening.luau"),
+        fixture!("lexer/delimiters/opening"),
         &[(TokenKind::MalformedString, b"[="), (TokenKind::Name, b"x")],
     );
 
     assert_tokens(
-        include_bytes!("../fixtures/lexer/delimiters/comment.luau"),
+        fixture!("lexer/delimiters/comment"),
         &[(TokenKind::Comment, b"--[=x")],
     );
 
     assert_tokens(
-        include_bytes!("../fixtures/lexer/delimiters/unfinished.luau"),
+        fixture!("lexer/delimiters/unfinished"),
         &[(TokenKind::MalformedComment, b"--[[")],
     );
 
     assert_tokens(
-        include_bytes!("../fixtures/lexer/delimiters/mismatch.luau"),
+        fixture!("lexer/delimiters/mismatch"),
         &[(TokenKind::MalformedString, b"[=[x]]")],
     );
 
     assert_tokens(
-        include_bytes!("../fixtures/lexer/delimiters/closing.luau"),
+        fixture!("lexer/delimiters/closing"),
         &[(TokenKind::RawString, b"[=[x]]=]")],
     );
 
     assert_tokens(
-        include_bytes!("../fixtures/lexer/delimiters/index.luau"),
+        fixture!("lexer/delimiters/index"),
         &[
             (TokenKind::Symbol(Symbol::LeftBracket), b"["),
             (TokenKind::Name, b"x"),
@@ -183,33 +168,33 @@ fn malformed_delimiters() {
 #[test]
 fn escapes_and_unfinished_strings() {
     for source in [
-        include_bytes!("../fixtures/lexer/strings/whitespace.luau").as_slice(),
-        include_bytes!("../fixtures/lexer/strings/carriage.luau"),
-        include_bytes!("../fixtures/lexer/strings/line.luau"),
-        include_bytes!("../fixtures/lexer/strings/hexadecimal.luau"),
-        include_bytes!("../fixtures/lexer/strings/unicode.luau"),
-        include_bytes!("../fixtures/lexer/strings/decimal.luau"),
-        include_bytes!("../fixtures/lexer/strings/double.luau"),
-        include_bytes!("../fixtures/lexer/strings/single.luau"),
+        fixture!("lexer/strings/whitespace"),
+        fixture!("lexer/strings/carriage"),
+        fixture!("lexer/strings/line"),
+        fixture!("lexer/strings/hexadecimal"),
+        fixture!("lexer/strings/unicode"),
+        fixture!("lexer/strings/decimal"),
+        fixture!("lexer/strings/double"),
+        fixture!("lexer/strings/single"),
     ] {
         assert_tokens(source, &[(TokenKind::QuotedString, source)]);
     }
 
     for source in [
-        include_bytes!("../fixtures/lexer/strings/empty.luau").as_slice(),
-        include_bytes!("../fixtures/lexer/strings/escape.luau"),
-        include_bytes!("../fixtures/lexer/strings/interpolation.luau"),
-        include_bytes!("../fixtures/lexer/strings/raw.luau"),
+        fixture!("lexer/strings/empty"),
+        fixture!("lexer/strings/escape"),
+        fixture!("lexer/strings/interpolation"),
+        fixture!("lexer/strings/raw"),
     ] {
         assert_tokens(source, &[(TokenKind::MalformedString, source)]);
     }
 
-    assert_tokens(
-        include_bytes!("../fixtures/lexer/strings/newline.luau"),
+    assert_pieces(
+        fixture!("lexer/strings/newline"),
         &[
-            (TokenKind::MalformedString, b"'x"),
-            (TokenKind::Whitespace, b"\n"),
-            (TokenKind::Name, b"y"),
+            (Some(TokenKind::MalformedString), b"'x"),
+            (None, b"\n"),
+            (Some(TokenKind::Name), b"y"),
         ],
     );
 }
@@ -217,7 +202,7 @@ fn escapes_and_unfinished_strings() {
 #[test]
 fn interpolation_modes() {
     assert_tokens(
-        include_bytes!("../fixtures/lexer/interpolation/adjacent.luau"),
+        fixture!("lexer/interpolation/adjacent"),
         &[
             (TokenKind::InterpolatedStringStart, b"`{"),
             (TokenKind::Name, b"a"),
@@ -227,39 +212,39 @@ fn interpolation_modes() {
         ],
     );
 
+    assert_pieces(
+        fixture!("lexer/interpolation/table"),
+        &[
+            (Some(TokenKind::InterpolatedStringStart), b"`{"),
+            (None, b" "),
+            (Some(TokenKind::Symbol(Symbol::LeftBrace)), b"{"),
+            (Some(TokenKind::Name), b"x"),
+            (Some(TokenKind::Symbol(Symbol::RightBrace)), b"}"),
+            (None, b" "),
+            (Some(TokenKind::InterpolatedStringEnd), b"}`"),
+        ],
+    );
+
     assert_tokens(
-        include_bytes!("../fixtures/lexer/interpolation/table.luau"),
+        fixture!("lexer/interpolation/nested"),
         &[
             (TokenKind::InterpolatedStringStart, b"`{"),
-            (TokenKind::Whitespace, b" "),
-            (TokenKind::Symbol(Symbol::LeftBrace), b"{"),
+            (TokenKind::InterpolatedStringStart, b"`{"),
             (TokenKind::Name, b"x"),
-            (TokenKind::Symbol(Symbol::RightBrace), b"}"),
-            (TokenKind::Whitespace, b" "),
+            (TokenKind::InterpolatedStringEnd, b"}`"),
             (TokenKind::InterpolatedStringEnd, b"}`"),
         ],
     );
 
     assert_tokens(
-        include_bytes!("../fixtures/lexer/interpolation/nested.luau"),
-        &[
-            (TokenKind::InterpolatedStringStart, b"`{"),
-            (TokenKind::InterpolatedStringStart, b"`{"),
-            (TokenKind::Name, b"x"),
-            (TokenKind::InterpolatedStringEnd, b"}`"),
-            (TokenKind::InterpolatedStringEnd, b"}`"),
-        ],
-    );
-
-    assert_tokens(
-        include_bytes!("../fixtures/lexer/interpolation/escapes.luau"),
+        fixture!("lexer/interpolation/escapes"),
         &[(TokenKind::InterpolatedStringSimple, b"`\\u{2603}\\{x`")],
     );
 }
 
 #[test]
 fn broken_braces_have_separate_diagnostic_span() {
-    let source = include_bytes!("../fixtures/lexer/interpolation/broken.luau");
+    let source = fixture!("lexer/interpolation/broken");
     let token = check(source).tokens[0];
     assert_eq!(token.kind, TokenKind::InvalidInterpolationDoubleBrace);
 
@@ -270,7 +255,7 @@ fn broken_braces_have_separate_diagnostic_span() {
 #[test]
 fn attributes() {
     assert_tokens(
-        include_bytes!("../fixtures/lexer/attributes.luau"),
+        fixture!("lexer/attributes"),
         &[
             (TokenKind::Attribute, b"@native"),
             (TokenKind::Symbol(Symbol::AttributeOpen), b"@["),
@@ -285,36 +270,16 @@ fn attributes() {
 #[test]
 fn upstream_unicode_decoding_is_not_scalar_validation() {
     for (source, codepoint) in [
-        (
-            include_bytes!("../fixtures/lexer/unicode/zero.luau").as_slice(),
-            0,
-        ),
-        (
-            include_bytes!("../fixtures/lexer/unicode/control.luau").as_slice(),
-            0x7f,
-        ),
-        (
-            include_bytes!("../fixtures/lexer/unicode/surrogate.luau").as_slice(),
-            0xd800,
-        ),
-        (
-            include_bytes!("../fixtures/lexer/unicode/overflow.luau").as_slice(),
-            0x0011_0000,
-        ),
-        (
-            include_bytes!("../fixtures/lexer/unicode/maximum.luau").as_slice(),
-            0x001f_ffff,
-        ),
-        (
-            include_bytes!("../fixtures/lexer/unicode/emoji.luau").as_slice(),
-            0x1f600,
-        ),
-        (
-            include_bytes!("../fixtures/lexer/unicode/truncated.luau").as_slice(),
-            0,
-        ),
+        (fixture!("lexer/unicode/zero"), 0),
+        (fixture!("lexer/unicode/control"), 0x7f),
+        (fixture!("lexer/unicode/surrogate"), 0xd800),
+        (fixture!("lexer/unicode/overflow"), 0x0011_0000),
+        (fixture!("lexer/unicode/maximum"), 0x001f_ffff),
+        (fixture!("lexer/unicode/emoji"), 0x1f600),
+        (fixture!("lexer/unicode/truncated"), 0),
     ] {
-        assert_tokens(source, &[(TokenKind::InvalidUnicode { codepoint }, source)]);
+        assert_tokens(source, &[(TokenKind::InvalidUnicode, source)]);
+        assert_eq!(lex(source).tokens[0].codepoint(source), Some(codepoint));
     }
 }
 
@@ -322,27 +287,27 @@ fn upstream_unicode_decoding_is_not_scalar_validation() {
 fn nul_ends_lexical_bodies_but_is_preserved() {
     for (source, prefix, kind) in [
         (
-            include_bytes!("../fixtures/lexer/null/quoted.luau").as_slice(),
+            fixture!("lexer/null/quoted"),
             b"'x".as_slice(),
             TokenKind::MalformedString,
         ),
         (
-            include_bytes!("../fixtures/lexer/null/raw.luau").as_slice(),
+            fixture!("lexer/null/raw"),
             b"[[x".as_slice(),
             TokenKind::MalformedString,
         ),
         (
-            include_bytes!("../fixtures/lexer/null/interpolation.luau").as_slice(),
+            fixture!("lexer/null/interpolation"),
             b"`x".as_slice(),
             TokenKind::MalformedString,
         ),
         (
-            include_bytes!("../fixtures/lexer/null/comment.luau").as_slice(),
+            fixture!("lexer/null/comment"),
             b"--x".as_slice(),
             TokenKind::Comment,
         ),
         (
-            include_bytes!("../fixtures/lexer/null/block.luau").as_slice(),
+            fixture!("lexer/null/block"),
             b"--[[x".as_slice(),
             TokenKind::MalformedComment,
         ),
@@ -359,37 +324,17 @@ fn nul_ends_lexical_bodies_but_is_preserved() {
 }
 
 #[test]
-fn every_byte_pair_terminates_and_round_trips() {
+fn every_byte_pair_round_trips() {
     for first in u8::MIN..=u8::MAX {
         for second in u8::MIN..=u8::MAX {
-            let source = [first, second];
-            let mut lexer = Lexer::new(&source);
-            let mut end = 0;
-
-            for _ in 0..=source.len() {
-                let token = lexer.next().expect("expected end-of-file token");
-                assert_eq!(token.span.start, end);
-                assert!(token.span.end <= source.len());
-
-                if token.kind == TokenKind::EndOfFile {
-                    assert_eq!(end, source.len());
-                    assert!(token.span.is_empty());
-                    assert_eq!(lexer.next(), None);
-                    break;
-                }
-
-                assert!(!token.span.is_empty());
-                end = token.span.end;
-            }
-
-            assert_eq!(lexer.next(), None);
+            check(&[first, second]);
         }
     }
 }
 
 #[test]
 fn preserves_embedded_nul() {
-    let source = include_bytes!("../fixtures/lexer/null/embedded.luau");
+    let source = fixture!("lexer/null/embedded");
     let tokens = check(source).tokens;
 
     let kinds: Vec<_> = tokens.iter().map(|token| token.kind).collect();
@@ -405,42 +350,103 @@ fn preserves_embedded_nul() {
     );
 }
 
+#[test]
+fn classifies_reserved_keywords() {
+    let names: Vec<_> = fixture!("lexer/keywords/reserved")
+        .split(u8::is_ascii_whitespace)
+        .filter(|name| !name.is_empty())
+        .collect();
+
+    let keywords = [
+        Keyword::And,
+        Keyword::Break,
+        Keyword::Do,
+        Keyword::Else,
+        Keyword::ElseIf,
+        Keyword::End,
+        Keyword::False,
+        Keyword::For,
+        Keyword::Function,
+        Keyword::If,
+        Keyword::In,
+        Keyword::Local,
+        Keyword::Nil,
+        Keyword::Not,
+        Keyword::Or,
+        Keyword::Repeat,
+        Keyword::Return,
+        Keyword::Then,
+        Keyword::True,
+        Keyword::Until,
+        Keyword::While,
+    ];
+
+    assert_eq!(names.len(), keywords.len());
+
+    for (name, keyword) in names.into_iter().zip(keywords) {
+        assert_eq!(first_kind(name), TokenKind::Keyword(keyword));
+        assert_eq!(first_kind(&name.to_ascii_uppercase()), TokenKind::Name);
+
+        for suffix in *b"x_0" {
+            let mut extended = name.to_vec();
+            extended.push(suffix);
+
+            assert_eq!(first_kind(&extended), TokenKind::Name);
+        }
+    }
+}
+
+#[test]
+fn keeps_contextual_keywords_as_names() {
+    let names: Vec<_> = fixture!("lexer/keywords/contextual")
+        .split(u8::is_ascii_whitespace)
+        .filter(|name| !name.is_empty())
+        .collect();
+
+    assert_eq!(names.len(), 14);
+
+    for name in names {
+        assert_eq!(first_kind(name), TokenKind::Name);
+    }
+}
+
 fn syntax(source: &[u8]) -> Vec<TokenKind> {
-    check(source)
-        .tokens
+    pieces(source)
         .into_iter()
-        .filter_map(|token| match token.kind {
-            TokenKind::EndOfFile | TokenKind::Whitespace => None,
-            kind => Some(kind),
+        .filter_map(|(kind, _)| kind)
+        .collect()
+}
+
+/// Returns the bytes of every token, comment and run of whitespace, the last without a kind.
+fn pieces(source: &[u8]) -> Vec<(Option<TokenKind>, &[u8])> {
+    let tree = check(source);
+    let Lexemes { tokens, comments } = lex(source);
+    assert_eq!(tokens, tree.tokens);
+    assert_eq!(comments, tree.comments);
+
+    lexemes(source, &tokens, &comments)
+        .into_iter()
+        .filter_map(|lexeme| match lexeme {
+            Lexeme::Token(token) if token.kind == TokenKind::EndOfFile => None,
+            Lexeme::Token(token) => Some((Some(token.kind), token.bytes(source))),
+            Lexeme::Whitespace(bytes) => Some((None, bytes)),
         })
         .collect()
 }
 
+fn assert_pieces(source: &[u8], expected: &[(Option<TokenKind>, &[u8])]) {
+    assert_eq!(pieces(source), expected);
+}
+
 fn assert_tokens(source: &[u8], expected: &[(TokenKind, &[u8])]) {
-    let tree = check(source);
-    let mut lexer = Lexer::new(source);
-    let actual: Vec<_> = lexer.by_ref().collect();
-    assert_eq!(actual, tree.tokens);
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(kind, bytes)| (Some(*kind), *bytes))
+        .collect();
 
-    let mut tokens = tree.tokens.into_iter();
-    let mut offset = 0;
+    assert_pieces(source, &expected);
+}
 
-    for (kind, bytes) in expected {
-        let token = tokens.next().expect("expected token");
-        assert_eq!(token.kind, *kind);
-        assert_eq!(token.span.start, offset);
-        assert_eq!(token.span.end, offset + bytes.len());
-        assert_eq!(token.bytes(source), *bytes);
-
-        offset = token.span.end;
-    }
-
-    let end_of_file = tokens.next().expect("expected end-of-file token");
-    assert_eq!(offset, source.len());
-    assert_eq!(end_of_file.kind, TokenKind::EndOfFile);
-    assert_eq!(end_of_file.span.start, offset);
-    assert_eq!(end_of_file.span.end, offset);
-    assert_eq!(tokens.next(), None);
-    assert_eq!(lexer.next(), None);
-    assert_eq!(lexer.next(), None);
+fn first_kind(source: &[u8]) -> TokenKind {
+    check(source).tokens[0].kind
 }

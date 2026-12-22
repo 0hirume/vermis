@@ -4,13 +4,14 @@ use std::collections::HashMap;
 
 use vermis::parse;
 use vermis::token::{Symbol, TokenKind};
-use vermis::tree::NodeKind;
+use vermis::tree::{Tag, Tree};
 
-use crate::support::oracle::{Lines, Position, Range, records};
+use crate::support::oracle::{Lines, Position, RECORDS, Range};
+use crate::support::{Lexeme, lexemes};
 
 fn category(kind: TokenKind) -> Option<&'static str> {
     Some(match kind {
-        TokenKind::Whitespace | TokenKind::EndOfFile => return None,
+        TokenKind::EndOfFile => return None,
         TokenKind::Keyword(_) => "keyword",
         TokenKind::Name => "name",
         TokenKind::Number => "number",
@@ -26,7 +27,7 @@ fn category(kind: TokenKind) -> Option<&'static str> {
 
         TokenKind::Comment | TokenKind::BlockComment | TokenKind::MalformedComment => "comment",
         TokenKind::Attribute | TokenKind::Symbol(Symbol::AttributeOpen) => "attribute",
-        TokenKind::InvalidUnicode { .. } | TokenKind::InvalidCharacter { .. } => "error",
+        TokenKind::InvalidUnicode | TokenKind::InvalidCharacter { .. } => "error",
         TokenKind::Symbol(_) => "symbol",
     })
 }
@@ -49,7 +50,7 @@ fn report(kind: &str, failures: &[String]) {
 fn verdicts() {
     let mut failures = Vec::new();
 
-    for record in records() {
+    for record in &*RECORDS {
         let tree = parse(&record.source);
 
         if tree.diagnostics.is_empty() != record.is_accepted {
@@ -76,23 +77,21 @@ fn verdicts() {
 fn tokens() {
     let mut failures = Vec::new();
 
-    for record in records()
-        .into_iter()
-        .filter(|record| !record.tokens.is_empty())
-    {
+    for record in RECORDS.iter().filter(|record| !record.tokens.is_empty()) {
         let tree = parse(&record.source);
         let lines = Lines::new(&record.source);
 
-        let actual: Vec<(String, Range)> = tree
-            .tokens
-            .iter()
-            .filter_map(|token| {
-                category(token.kind).map(|group| {
-                    (
-                        group.to_owned(),
-                        lines.range(token.span.start, token.span.end),
-                    )
-                })
+        let actual: Vec<(String, Range)> = lexemes(&record.source, &tree.tokens, &tree.comments)
+            .into_iter()
+            .filter_map(|lexeme| {
+                let Lexeme::Token(token) = lexeme else {
+                    return None;
+                };
+
+                let span = token.span();
+
+                category(token.kind)
+                    .map(|group| (group.to_owned(), lines.range(span.start, span.end)))
             })
             .collect();
 
@@ -111,156 +110,156 @@ fn tokens() {
     report("token", &failures);
 }
 
-const STATEMENTS: &[(&str, &[&str])] = &[
-    ("AstStatAssign", &["Assignment"]),
-    ("AstStatBreak", &["Break"]),
-    ("AstStatClass", &["Class", "Export"]),
-    ("AstStatCompoundAssign", &["CompoundAssignment"]),
-    ("AstStatContinue", &["Continue"]),
-    ("AstStatDeclareGlobal", &["Declaration"]),
-    ("AstStatExpr", &["CallStatement"]),
-    ("AstStatFor", &["NumericFor"]),
-    ("AstStatForIn", &["GenericFor"]),
-    ("AstStatFunction", &["Function"]),
-    ("AstStatIf", &["If"]),
-    ("AstStatLocal", &["Local", "Constant", "Export"]),
-    ("AstStatLocalFunction", &["Function", "Export"]),
-    ("AstStatRepeat", &["Repeat"]),
-    ("AstStatReturn", &["Return"]),
-    ("AstStatTypeAlias", &["TypeAlias", "Export"]),
-    ("AstStatTypeFunction", &["Function", "Export"]),
-    ("AstStatWhile", &["While"]),
-];
-
-const EXPRESSIONS: &[(&str, &[&str])] = &[
-    ("AstExprBinary", &["Binary"]),
-    ("AstExprCall", &["Call", "MethodCall"]),
-    ("AstExprConstantBool", &["Boolean"]),
-    ("AstExprConstantNil", &["Nil"]),
-    ("AstExprConstantNumber", &["Number"]),
+/// Kinds of node that each kind of Luau node may correspond to.
+const KINDS: &[(&str, &[Tag])] = &[
+    ("AstStatAssign", &[Tag::Assignment]),
+    ("AstStatBreak", &[Tag::Break]),
+    ("AstStatClass", &[Tag::Class, Tag::Export]),
+    ("AstStatCompoundAssign", &[Tag::CompoundAssignment]),
+    ("AstStatContinue", &[Tag::Continue]),
+    ("AstStatDeclareGlobal", &[Tag::Declaration]),
+    ("AstStatExpr", &[Tag::CallStatement]),
+    ("AstStatFor", &[Tag::NumericFor]),
+    ("AstStatForIn", &[Tag::GenericFor]),
+    ("AstStatFunction", &[Tag::Function]),
+    ("AstStatIf", &[Tag::If]),
+    ("AstStatLocal", &[Tag::Local, Tag::Constant, Tag::Export]),
+    ("AstStatLocalFunction", &[Tag::Function, Tag::Export]),
+    ("AstStatRepeat", &[Tag::Repeat]),
+    ("AstStatReturn", &[Tag::Return]),
+    ("AstStatTypeAlias", &[Tag::TypeAlias, Tag::Export]),
+    ("AstStatTypeFunction", &[Tag::Function, Tag::Export]),
+    ("AstStatWhile", &[Tag::While]),
+    ("AstExprBinary", &[Tag::Binary]),
+    ("AstExprCall", &[Tag::Call, Tag::MethodCall]),
+    ("AstExprConstantBool", &[Tag::Boolean]),
+    ("AstExprConstantNil", &[Tag::Nil]),
+    ("AstExprConstantNumber", &[Tag::Number]),
     (
         "AstExprConstantString",
-        &["String", "Name", "Interpolation", "Arguments"],
+        &[Tag::String, Tag::Name, Tag::Interpolation, Tag::Arguments],
     ),
-    ("AstExprFunction", &["Function"]),
-    ("AstExprGlobal", &["Name"]),
-    ("AstExprGroup", &["Group"]),
-    ("AstExprIfElse", &["Conditional"]),
-    ("AstExprIndexExpr", &["Index"]),
-    ("AstExprIndexName", &["Field", "FunctionName"]),
-    ("AstExprInstantiate", &["Instantiate"]),
-    ("AstExprInterpString", &["Interpolation"]),
-    ("AstExprLocal", &["Name"]),
-    ("AstExprTable", &["Table", "Arguments"]),
-    ("AstExprTypeAssertion", &["Assertion"]),
-    ("AstExprUnary", &["Unary"]),
-    ("AstExprVarargs", &["Variadic"]),
-    ("AstGenericType", &["Generic", "Name"]),
-    ("AstGenericTypePack", &["Name"]),
-    ("AstTypeFunction", &["TypeFunction", "Function"]),
-    ("AstTypeGroup", &["TypeGroup"]),
-    ("AstTypeIntersection", &["TypeIntersection"]),
-    ("AstTypePackGeneric", &["GenericPack"]),
-    ("AstTypeReference", &["TypeName", "Name", "Nil"]),
-    ("AstTypeSingletonBool", &["Boolean"]),
-    ("AstTypeSingletonString", &["String"]),
-    ("AstTypeTable", &["TypeTable"]),
-    ("AstTypeTypeof", &["TypeOf"]),
-    ("AstTypeUnion", &["TypeUnion", "TypeOptional"]),
+    ("AstExprFunction", &[Tag::Function]),
+    ("AstExprGlobal", &[Tag::Name]),
+    ("AstExprGroup", &[Tag::Group]),
+    ("AstExprIfElse", &[Tag::Conditional]),
+    ("AstExprIndexExpr", &[Tag::Index]),
+    ("AstExprIndexName", &[Tag::Field, Tag::FunctionName]),
+    ("AstExprInstantiate", &[Tag::Instantiate]),
+    ("AstExprInterpString", &[Tag::Interpolation]),
+    ("AstExprLocal", &[Tag::Name]),
+    ("AstExprTable", &[Tag::Table, Tag::Arguments]),
+    ("AstExprTypeAssertion", &[Tag::Assertion]),
+    ("AstExprUnary", &[Tag::Unary]),
+    ("AstExprVarargs", &[Tag::Variadic]),
+    ("AstGenericType", &[Tag::Generic, Tag::Name]),
+    ("AstGenericTypePack", &[Tag::Name]),
+    ("AstTypeFunction", &[Tag::TypeFunction, Tag::Function]),
+    ("AstTypeGroup", &[Tag::TypeGroup]),
+    ("AstTypeIntersection", &[Tag::TypeIntersection]),
+    ("AstTypePackGeneric", &[Tag::GenericPack]),
+    ("AstTypeReference", &[Tag::TypeName, Tag::Name, Tag::Nil]),
+    ("AstTypeSingletonBool", &[Tag::Boolean]),
+    ("AstTypeSingletonString", &[Tag::String]),
+    ("AstTypeTable", &[Tag::TypeTable]),
+    ("AstTypeTypeof", &[Tag::TypeOf]),
+    ("AstTypeUnion", &[Tag::TypeUnion, Tag::TypeOptional]),
 ];
 
-fn variant(kind: &NodeKind) -> &'static str {
-    let name = format!("{kind:?}");
-    let name = name.split([' ', '{', '(']).next().unwrap_or_default();
-
-    STATEMENTS
-        .iter()
-        .chain(EXPRESSIONS)
-        .flat_map(|(_, names)| names.iter())
-        .chain(&[
-            "Branch",
-            "FunctionName",
-            "MethodCall",
-            "TypeFunction",
-            "Function",
-        ])
-        .find(|candidate| **candidate == name)
-        .copied()
-        .unwrap_or("")
+/// Nodes of a tree by where they start and end.
+#[derive(Default)]
+struct Index {
+    spans: HashMap<Range, Vec<Tag>>,
+    starts: HashMap<Position, Vec<Tag>>,
+    ends: HashMap<Position, Vec<Tag>>,
 }
 
-/// Luau places these nodes where vermis has no equivalent: a statement's location includes its
-/// trailing `;`, `elseif` nests another `if`, attributes and visibility precede function locations,
-/// method and dotted function names have no node of their own, a function type ends before a
-/// suffix on its parenthesized return, and declaration methods synthesize function types.
+impl Index {
+    fn new(tree: &Tree<'_>, lines: &Lines) -> Self {
+        let mut index = Self::default();
+
+        for node in tree.nodes().map(|index| tree.node(index)) {
+            let span = lines.range(node.span().start, node.span().end);
+
+            index.spans.entry(span).or_default().push(node.tag());
+            index.starts.entry(span.0).or_default().push(node.tag());
+            index.ends.entry(span.1).or_default().push(node.tag());
+        }
+
+        index
+    }
+
+    fn spans(&self, span: Range, allowed: &[Tag]) -> bool {
+        contains_any(self.spans.get(&span), allowed)
+    }
+
+    fn starts(&self, position: Position, allowed: &[Tag]) -> bool {
+        contains_any(self.starts.get(&position), allowed)
+    }
+
+    fn ends(&self, position: Position, allowed: &[Tag]) -> bool {
+        contains_any(self.ends.get(&position), allowed)
+    }
+}
+
+fn contains_any(found: Option<&Vec<Tag>>, allowed: &[Tag]) -> bool {
+    found.is_some_and(|found| found.iter().any(|tag| allowed.contains(tag)))
+}
+
+/// Returns where Luau's location ends once it leaves out a trailing `;`.
+fn without_semicolon(source: &[u8], end: usize) -> usize {
+    match source[..end].split_last() {
+        Some((b';', before)) => before.trim_ascii_end().len(),
+        _ => end,
+    }
+}
+
+/// Whether the tree has a node where Luau does, allowing for how their locations differ.
+///
+/// In Luau, a statement's location includes its trailing `;`, `elseif` nests another `if`,
+/// attributes and visibility precede function locations, method and dotted function names have no
+/// node of their own, a function type ends before a suffix on its parenthesized return, and
+/// declaration methods synthesize function types.
 fn matches(
     kind: &str,
     location: Range,
     source: &[u8],
     lines: &Lines,
     index: &Index,
-    allowed: &[&str],
+    allowed: &[Tag],
 ) -> bool {
-    let end = lines.offset(location.1);
+    let (start, end) = location;
+    let offset = lines.offset(end);
+    let trimmed = lines.position(without_semicolon(source, offset));
 
-    let trimmed = if end > 0 && source[end - 1] == b';' {
-        let before = source[..end - 1]
-            .iter()
-            .rposition(|byte| !byte.is_ascii_whitespace())
-            .map_or(0, |index| index + 1);
+    if index.spans(location, allowed) || index.spans((start, trimmed), allowed) {
+        return true;
+    }
 
-        (location.0, lines.position(before))
-    } else {
-        location
-    };
+    match kind {
+        "AstStatIf" => index.starts(start, &[Tag::Branch]),
 
-    let exact = |span: Range| {
-        index
-            .spans
-            .get(&span)
-            .is_some_and(|names| names.iter().any(|name| allowed.contains(name)))
-    };
+        "AstExprFunction" | "AstStatFunction" | "AstStatLocalFunction" => {
+            index.ends(end, &[Tag::Function])
+        }
 
-    let starts = |names: &[&str]| {
-        index
-            .starts
-            .get(&location.0)
-            .is_some_and(|found| found.iter().any(|name| names.contains(name)))
-    };
+        "AstExprIndexName" => index.starts(start, &[Tag::MethodCall, Tag::FunctionName]),
 
-    let ends = |names: &[&str]| {
-        index
-            .ends
-            .get(&location.1)
-            .is_some_and(|found| found.iter().any(|name| names.contains(name)))
-    };
+        "AstTypeFunction" => {
+            index.starts(start, &[Tag::TypeFunction])
+                || index.ends(end, &[Tag::TypeFunction])
+                || source[lines.offset(start)..].starts_with(b"function")
+        }
 
-    exact(location)
-        || exact(trimmed)
-        || (kind == "AstStatIf" && starts(&["Branch"]))
-        || (matches!(
-            kind,
-            "AstExprFunction" | "AstStatFunction" | "AstStatLocalFunction"
-        ) && ends(&["Function"]))
-        || (kind == "AstExprIndexName" && starts(&["MethodCall", "FunctionName"]))
-        || (kind == "AstTypeFunction"
-            && (starts(&["TypeFunction"])
-                || ends(&["TypeFunction"])
-                || source[lines.offset(location.0)..].starts_with(b"function")))
-}
-
-#[derive(Default)]
-struct Index {
-    spans: HashMap<Range, Vec<&'static str>>,
-    starts: HashMap<Position, Vec<&'static str>>,
-    ends: HashMap<Position, Vec<&'static str>>,
+        _ => false,
+    }
 }
 
 #[test]
 fn nodes() {
     let mut failures = Vec::new();
 
-    for record in records().into_iter().filter(|record| record.is_accepted) {
+    for record in RECORDS.iter().filter(|record| record.is_accepted) {
         let tree = parse(&record.source);
 
         if !tree.diagnostics.is_empty() {
@@ -268,31 +267,16 @@ fn nodes() {
         }
 
         let lines = Lines::new(&record.source);
-        let mut index = Index::default();
-
-        for node in &tree.nodes {
-            let name = variant(&node.kind);
-            let span = lines.range(node.span.start, node.span.end);
-
-            index.spans.entry(span).or_default().push(name);
-            index.starts.entry(span.0).or_default().push(name);
-            index.ends.entry(span.1).or_default().push(name);
-        }
+        let index = Index::new(&tree, &lines);
 
         for (kind, location) in &record.nodes {
-            let Some((_, allowed)) = STATEMENTS
-                .iter()
-                .chain(EXPRESSIONS)
-                .find(|(name, _)| name == kind)
-            else {
+            let Some((_, allowed)) = KINDS.iter().find(|(name, _)| name == kind) else {
                 continue;
             };
 
-            if location.0 == location.1 {
-                continue;
-            }
-
-            if !matches(kind, *location, &record.source, &lines, &index, allowed) {
+            if location.0 != location.1
+                && !matches(kind, *location, &record.source, &lines, &index, allowed)
+            {
                 failures.push(format!(
                     "{}: Luau {kind} at {location:?} has no vermis {allowed:?}",
                     record.name
