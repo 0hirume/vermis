@@ -1,6 +1,6 @@
 use crate::parser::{Parsed, Parser};
 use crate::token::{Keyword, Symbol, TokenKind};
-use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, NodeList, TokenIndex, syntax};
+use crate::tree::{Diagnostic, ListEntry, NodeIndex, NodeKind, NodeList, Tag, TokenIndex, syntax};
 
 /// Role of a function in its enclosing scope.
 #[derive(Clone, Copy)]
@@ -110,8 +110,10 @@ impl Parser<'_> {
             _ => NodeList::EMPTY,
         };
 
+        let last = self.tree.list(parameters).last();
+        let is_variadic = last.is_some_and(|entry| self.node(entry.node).tag() == Tag::Variadic);
         let is_type = matches!(role, FunctionRole::Type);
-        let scope = self.scopes.enter_function(is_type);
+        let scope = self.scopes.enter_function(is_type, is_variadic);
 
         if name.is_some_and(|name| self.is_method_name(name)) {
             self.scopes.declare(b"self", false);

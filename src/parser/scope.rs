@@ -44,6 +44,9 @@ pub(super) struct Function {
 
     /// Number of loops around the parser's position within the function.
     pub(super) loop_depth: usize,
+
+    /// Whether `...` has a value.
+    pub(super) is_variadic: bool,
 }
 
 /// Bindings to restore at the end of a scope.
@@ -70,6 +73,7 @@ impl<'source> Scopes<'source> {
                 depth: 0,
                 type_depth: 0,
                 loop_depth: 0,
+                is_variadic: true,
             },
         }
     }
@@ -92,7 +96,7 @@ impl<'source> Scopes<'source> {
         }
     }
 
-    pub(super) fn enter_function(&mut self, is_type: bool) -> FunctionScope {
+    pub(super) fn enter_function(&mut self, is_type: bool, is_variadic: bool) -> FunctionScope {
         let outer = self.function;
         let depth = outer.depth + 1;
 
@@ -100,6 +104,7 @@ impl<'source> Scopes<'source> {
             depth,
             type_depth: if is_type { depth } else { outer.type_depth },
             loop_depth: 0,
+            is_variadic,
         };
 
         FunctionScope {

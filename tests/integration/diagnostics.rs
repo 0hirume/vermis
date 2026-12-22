@@ -179,3 +179,18 @@ fn excess_initializers_are_reported_once() {
         );
     }
 }
+
+#[test]
+fn missing_variadic_parameters_are_reported_at_their_use() {
+    for Fixture { name, source } in fixtures("rejected/variadic") {
+        let tree = check(&source);
+
+        assert_eq!(
+            messages(&tree),
+            ["function has no variadic parameter"],
+            "{name}"
+        );
+
+        assert_eq!(tree.diagnostics[0].span.bytes(&source), b"...", "{name}");
+    }
+}

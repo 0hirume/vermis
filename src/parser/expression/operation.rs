@@ -106,6 +106,10 @@ impl Parser<'_> {
             }
 
             TokenKind::Symbol(Symbol::Ellipsis) => {
+                if !self.scopes.function.is_variadic {
+                    self.report("function has no variadic parameter");
+                }
+
                 let ellipsis = self.take();
 
                 self.append_node(
