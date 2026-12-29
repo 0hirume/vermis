@@ -3,6 +3,9 @@
 /// Typed Luau output.
 pub mod emitter;
 
+/// Evaluation order, effects and control flow.
+pub mod flow;
+
 mod groups;
 
 mod index;

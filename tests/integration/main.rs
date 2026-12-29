@@ -6,6 +6,7 @@ mod support;
 mod conformance;
 mod diagnostics;
 mod emitter;
+mod flow;
 mod lexer;
 mod limits;
 mod oracle;
