@@ -10,5 +10,6 @@ mod lexer;
 mod limits;
 mod oracle;
 mod recovery;
+mod semantic;
 mod storage;
 mod syntax;
