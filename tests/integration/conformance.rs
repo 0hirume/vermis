@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use vermis::emitter::{Emitter, LineEnding};
+use vermis::emitter::{Emitter, LineEnding, Output};
 use vermis::token::Span;
 use vermis::tree::{NodeKind, Tree};
 
@@ -35,16 +35,16 @@ fn upstream_programs() {
             failures.push(format!("{}: {:?}", path.display(), tree.diagnostics));
         }
 
-        let mut emitter = Emitter::from_tree(&tree, LineEnding::LineFeed);
+        let mut emitter = Emitter::new(&tree, LineEnding::LineFeed);
 
         for lexeme in lexemes(&source, &tree.tokens, &tree.comments) {
             match lexeme {
-                Lexeme::Token(token) => emitter.token(&tree, token),
+                Lexeme::Token(token) => emitter.token(token),
                 Lexeme::Whitespace(bytes) => emitter.whitespace(bytes),
             }
         }
 
-        let output = emitter.finish();
+        let Output { text: output, .. } = emitter.finish();
         assert_eq!(output.as_ref(), source, "{}", path.display());
 
         let reparsed = check(&output);

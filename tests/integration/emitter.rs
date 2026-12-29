@@ -1,6 +1,6 @@
 //! Emitter regression tests.
 
-use vermis::emitter::{Emitter, LineEnding};
+use vermis::emitter::{Emitter, LineEnding, Output};
 use vermis::lexer::{Lexemes, lex};
 use vermis::token::TokenKind;
 use vermis::tree::{NodeIndex, Tag, Tree};
@@ -48,7 +48,7 @@ fn programs_preserve_syntax_through_emission() {
 fn emit(source: &[u8], preserve_whitespace: bool) -> Vec<u8> {
     let tree = accepted(source);
 
-    let mut emitter = Emitter::new(LineEnding::LineFeed);
+    let mut emitter = Emitter::new(&tree, LineEnding::LineFeed);
 
     for lexeme in lexemes(source, &tree.tokens, &tree.comments) {
         match lexeme {
@@ -58,12 +58,13 @@ fn emit(source: &[u8], preserve_whitespace: bool) -> Vec<u8> {
             Lexeme::Token(token) => match token.kind {
                 TokenKind::Keyword(keyword) => emitter.keyword(keyword),
                 TokenKind::Symbol(symbol) => emitter.symbol(symbol),
-                _ => emitter.token(&tree, token),
+                _ => emitter.token(token),
             },
         }
     }
 
-    let output = emitter.finish().into_owned();
+    let Output { text, .. } = emitter.finish();
+    let output = text.into_owned();
     let reparsed = accepted(&output);
 
     assert_eq!(tokens(&output), tokens(source));
