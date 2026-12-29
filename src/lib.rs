@@ -1,5 +1,8 @@
 //! Lossless Luau parsing with indexed syntax and diagnostics.
 
+/// Tables that several variables hold, and which of them other code can reach.
+pub mod alias;
+
 /// Typed Luau output.
 pub mod emitter;
 

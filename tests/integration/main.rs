@@ -3,6 +3,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod alias;
 mod conformance;
 mod diagnostics;
 mod emitter;
