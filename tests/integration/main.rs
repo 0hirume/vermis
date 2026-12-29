@@ -6,6 +6,7 @@ mod support;
 mod alias;
 mod conformance;
 mod diagnostics;
+mod draft;
 mod emitter;
 mod flow;
 mod lexer;

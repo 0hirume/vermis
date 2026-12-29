@@ -31,6 +31,10 @@ impl NodeList {
         self.start == self.end
     }
 
+    pub(super) fn offset(self, count: usize) -> Self {
+        Self::new(self.start as usize + count, self.end as usize + count)
+    }
+
     pub(super) fn range(self) -> Range<usize> {
         self.start as usize..self.end as usize
     }

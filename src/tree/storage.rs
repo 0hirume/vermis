@@ -116,6 +116,10 @@ impl Storage {
         self.records.len()
     }
 
+    pub(super) fn entries(&self) -> usize {
+        self.entries.len()
+    }
+
     #[inline]
     pub(super) fn record(&self, index: NodeIndex) -> Record {
         self.records[index.get()]

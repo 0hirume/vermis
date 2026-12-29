@@ -160,11 +160,19 @@ impl<'tree, 'source> Emitter<'tree, 'source> {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.position() == 0
+    }
+
     pub(crate) fn is_in_comment(&self) -> bool {
         !self.is_line_ended
             && self
                 .previous
                 .is_some_and(|previous| previous.kind == TokenKind::Comment)
+    }
+
+    pub(crate) fn is_line_ended(&self) -> bool {
+        self.is_line_ended
     }
 
     fn append(&mut self, kind: TokenKind, bytes: &'tree [u8], source: Option<Span>) {

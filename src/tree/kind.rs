@@ -1,6 +1,8 @@
+use std::ops::Range;
 use std::slice;
 
 use super::field::{CAPACITY, Packed, Slot};
+use super::storage::{Extent, Storage};
 use super::{NodeIndex, NodeList, TokenIndex};
 
 /// Node that is about to be stored.
@@ -44,6 +46,20 @@ macro_rules! schema {
         }
 
         impl NodeKind {
+            pub(super) fn store(
+                self,
+                storage: &mut Storage,
+                tokens: Range<TokenIndex>,
+            ) -> NodeIndex {
+                match self {
+                    $( Self::$kind $({ $( $field, )* })? => storage.push(
+                        syntax::$kind { $($( $field, )*)? },
+                        tokens,
+                        Extent::Token,
+                    ), )*
+                }
+            }
+
             /// Restores a node from its packed fields.
             #[cfg_attr(not(debug_assertions), inline(always))]
             pub(super) fn unpack(tag: Tag, data: &u32, words: &[u32]) -> Self {

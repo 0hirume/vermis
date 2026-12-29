@@ -4,6 +4,8 @@ use crate::parser::{Parsed, Parser};
 use crate::token::{Keyword, Symbol, TokenKind};
 use crate::tree::{NodeIndex, NodeList, syntax};
 
+pub(crate) const UNARY_PRIORITY: u8 = 8;
+
 impl Parser<'_> {
     /// Parses an expression, recovering missing operands.
     pub(in crate::parser) fn expression(&mut self) -> NodeIndex {
@@ -27,7 +29,7 @@ impl Parser<'_> {
             TokenKind::Symbol(Symbol::Subtract | Symbol::Length)
             | TokenKind::Keyword(Keyword::Not) => {
                 let operator = self.take();
-                let operand = self.subexpression(8);
+                let operand = self.subexpression(UNARY_PRIORITY);
 
                 self.append_node(start, syntax::Unary { operator, operand })
             }
@@ -178,7 +180,7 @@ impl Parser<'_> {
     }
 }
 
-fn priority(kind: TokenKind) -> Option<(u8, u8)> {
+pub(crate) fn priority(kind: TokenKind) -> Option<(u8, u8)> {
     Some(match kind {
         TokenKind::Keyword(Keyword::Or) => (1, 1),
         TokenKind::Keyword(Keyword::And) => (2, 2),

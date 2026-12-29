@@ -16,12 +16,53 @@ pub enum Element {
     Node(NodeIndex),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Part {
+    Token(TokenIndex),
+    Node(NodeIndex),
+    List(NodeList),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Parts<'tree> {
+    slots: Iter<'static, Slot>,
+    fields: &'tree [u32],
+}
+
+impl<'tree> Parts<'tree> {
+    pub(super) fn new(storage: &'tree Storage, index: NodeIndex) -> Self {
+        Self {
+            slots: storage.record(index).tag.slots().iter(),
+            fields: storage.fields(index),
+        }
+    }
+
+    fn take<T: Packed>(&mut self) -> T {
+        let (field, rest) = T::unpack(self.fields);
+        self.fields = rest;
+
+        field
+    }
+}
+
+impl Iterator for Parts<'_> {
+    type Item = Option<Part>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Option<Part>> {
+        Some(match self.slots.next()? {
+            Slot::Token => self.take::<Option<_>>().map(Part::Token),
+            Slot::Node => self.take::<Option<_>>().map(Part::Node),
+            Slot::List => Some(Part::List(self.take())),
+        })
+    }
+}
+
 /// Tokens and children of a node in source order.
 #[derive(Clone, Debug)]
 pub struct Elements<'tree> {
     storage: &'tree Storage,
-    slots: Iter<'static, Slot>,
-    fields: &'tree [u32],
+    parts: Parts<'tree>,
     entries: Iter<'tree, ListEntry>,
 
     /// Separator after the list entry that was returned last.
@@ -32,18 +73,10 @@ impl<'tree> Elements<'tree> {
     pub(super) fn new(storage: &'tree Storage, index: NodeIndex) -> Self {
         Self {
             storage,
-            slots: storage.record(index).tag.slots().iter(),
-            fields: storage.fields(index),
+            parts: Parts::new(storage, index),
             entries: [].iter(),
             separator: None,
         }
-    }
-
-    fn take<T: Packed>(&mut self) -> T {
-        let (field, rest) = T::unpack(self.fields);
-        self.fields = rest;
-
-        field
     }
 }
 
@@ -62,19 +95,11 @@ impl Iterator for Elements<'_> {
                 return Some(Element::Node(entry.node));
             }
 
-            let element = match self.slots.next()? {
-                Slot::Token => self.take::<Option<_>>().map(Element::Token),
-                Slot::Node => self.take::<Option<_>>().map(Element::Node),
-
-                Slot::List => {
-                    self.entries = self.storage.list(self.take::<NodeList>()).iter();
-
-                    None
-                }
-            };
-
-            if element.is_some() {
-                return element;
+            match self.parts.next()? {
+                Some(Part::Token(token)) => return Some(Element::Token(token)),
+                Some(Part::Node(node)) => return Some(Element::Node(node)),
+                Some(Part::List(list)) => self.entries = self.storage.list(list).iter(),
+                None => {}
             }
         }
     }

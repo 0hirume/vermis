@@ -3,6 +3,9 @@
 /// Tables that several variables hold, and which of them other code can reach.
 pub mod alias;
 
+/// New syntax and changes to a tree.
+pub mod draft;
+
 /// Typed Luau output.
 pub mod emitter;
 

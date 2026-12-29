@@ -70,6 +70,14 @@ impl TokenKind {
     pub fn is_comment(self) -> bool {
         matches!(self, Self::Comment | Self::BlockComment)
     }
+
+    pub(crate) fn spelling(self) -> Option<&'static [u8]> {
+        match self {
+            Self::Keyword(keyword) => Some(keyword.bytes()),
+            Self::Symbol(symbol) => Some(symbol.bytes()),
+            _ => None,
+        }
+    }
 }
 
 impl From<Keyword> for TokenKind {
