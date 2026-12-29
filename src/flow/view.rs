@@ -30,6 +30,10 @@ impl Flow {
         (start..end).map(BlockIndex::new)
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.blocks.len()
+    }
+
     /// Returns a block by index.
     #[inline]
     #[must_use]

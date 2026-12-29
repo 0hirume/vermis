@@ -1,4 +1,7 @@
-use super::{Buffers, Diagnostic, ListEntry, Node, NodeIndex, NodeList, Storage, TokenIndex};
+use super::{
+    Buffers, Diagnostic, ListEntry, Node, NodeIndex, NodeKind, NodeList, Storage, TokenIndex,
+};
+
 use crate::lexer::Lexemes;
 use crate::token::Token;
 
@@ -66,6 +69,17 @@ impl<'source> Tree<'source> {
         };
 
         &self.comments[position(start)..position(end)]
+    }
+
+    pub(crate) fn ungrouped(&self, mut node: NodeIndex) -> NodeIndex {
+        while let NodeKind::Group { expression, .. }
+        | NodeKind::Assertion { expression, .. }
+        | NodeKind::Instantiate { expression, .. } = self.node(node).kind()
+        {
+            node = expression;
+        }
+
+        node
     }
 
     /// Returns the entries in a node list.

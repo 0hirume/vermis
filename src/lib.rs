@@ -27,4 +27,7 @@ pub mod token;
 /// Indexed syntax storage.
 pub mod tree;
 
+/// Definitions of variables, and values known before running the code.
+pub mod value;
+
 pub use self::parser::{parse, parse_with};
