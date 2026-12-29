@@ -3,8 +3,12 @@
 /// Typed Luau output.
 pub mod emitter;
 
+mod index;
+
 /// Byte-oriented tokenization.
 pub mod lexer;
+
+mod names;
 
 /// Parsing and syntax construction.
 mod parser;

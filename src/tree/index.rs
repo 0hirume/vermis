@@ -1,45 +1,16 @@
 use std::num::NonZeroU32;
 
-macro_rules! index {
-    ($(#[$description:meta])* $index:ident, $overflow:literal) => {
-        $(#[$description])*
-        #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-        #[repr(transparent)]
-        pub struct $index(pub(super) NonZeroU32);
-
-        impl $index {
-            /// Creates an index from a zero-based position.
-            ///
-            /// # Panics
-            /// Panics if `index` is `u32::MAX` or larger.
-            #[must_use]
-            pub fn new(index: usize) -> Self {
-                Self(
-                    u32::try_from(index)
-                        .ok()
-                        .and_then(|index| NonZeroU32::MIN.checked_add(index))
-                        .expect($overflow),
-                )
-            }
-
-            /// Returns the zero-based position.
-            #[must_use]
-            pub fn get(self) -> usize {
-                self.0.get() as usize - 1
-            }
-        }
-    };
-}
+use crate::index::index;
 
 index!(
     /// Index into a tree's node storage.
-    NodeIndex,
+    pub NodeIndex,
     "node index overflow"
 );
 
 index!(
     /// Index into a tree's token storage.
-    TokenIndex,
+    pub TokenIndex,
     "token index overflow"
 );
 

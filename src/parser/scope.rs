@@ -1,18 +1,12 @@
 use std::collections::HashSet;
 
 use super::Parser;
+use crate::names::{Mark, Names};
 use crate::tree::{Diagnostic, NodeIndex, NodeKind, NodeList, Tag};
-
-/// Number of chains that locals are spread over.
-const CHAINS: usize = 1024;
 
 /// Names visible at the parser's position.
 pub(super) struct Scopes<'source> {
-    locals: Vec<Local<'source>>,
-
-    /// Number of locals up to the innermost one in each chain.
-    chains: Vec<u32>,
-
+    locals: Names<'source, Local>,
     exports: HashSet<&'source [u8]>,
 
     /// Function whose body is being read, or the module.
@@ -20,17 +14,11 @@ pub(super) struct Scopes<'source> {
 }
 
 /// Local binding.
-struct Local<'source> {
-    name: &'source [u8],
+struct Local {
     constant: bool,
 
     /// Depth of the function that declares it.
     depth: usize,
-
-    chain: usize,
-
-    /// Number of locals up to the next one in the chain.
-    outer: u32,
 }
 
 /// What the enclosing function allows in its body.
@@ -49,25 +37,18 @@ pub(super) struct Function {
     pub(super) is_variadic: bool,
 }
 
-/// Bindings to restore at the end of a scope.
-#[derive(Clone, Copy)]
-pub(super) struct Scope(usize);
-
 /// State to restore at the end of a function.
 #[derive(Clone, Copy)]
 pub(super) struct FunctionScope {
-    scope: Scope,
+    mark: Mark,
     outer: Function,
 }
 
 impl<'source> Scopes<'source> {
     /// Creates the scope of a module, reusing `chains` that [`Self::into_chains`] returned.
-    pub(super) fn new(mut chains: Vec<u32>) -> Self {
-        chains.resize(CHAINS, 0);
-
+    pub(super) fn new(chains: Vec<u32>) -> Self {
         Self {
-            locals: Vec::new(),
-            chains,
+            locals: Names::new(chains),
             exports: HashSet::new(),
             function: Function {
                 depth: 0,
@@ -80,20 +61,16 @@ impl<'source> Scopes<'source> {
 
     /// Releases the chains, which are empty once every scope has ended.
     pub(super) fn into_chains(self) -> Vec<u32> {
-        debug_assert!(self.locals.is_empty());
-
-        self.chains
+        self.locals.into_chains()
     }
 
-    pub(super) fn enter(&self) -> Scope {
-        Scope(self.locals.len())
+    pub(super) fn enter(&self) -> Mark {
+        self.locals.enter()
     }
 
     /// Removes bindings declared since the scope began.
-    pub(super) fn leave(&mut self, scope: Scope) {
-        for local in self.locals.drain(scope.0..).rev() {
-            self.chains[local.chain] = local.outer;
-        }
+    pub(super) fn leave(&mut self, mark: Mark) {
+        self.locals.leave(mark);
     }
 
     pub(super) fn enter_function(&mut self, is_type: bool, is_variadic: bool) -> FunctionScope {
@@ -108,13 +85,13 @@ impl<'source> Scopes<'source> {
         };
 
         FunctionScope {
-            scope: self.enter(),
+            mark: self.enter(),
             outer,
         }
     }
 
     pub(super) fn leave_function(&mut self, function: FunctionScope) {
-        self.leave(function.scope);
+        self.leave(function.mark);
         self.function = function.outer;
     }
 
@@ -128,37 +105,16 @@ impl<'source> Scopes<'source> {
 
     /// Brings a name into scope for the rest of the enclosing scope.
     pub(super) fn declare(&mut self, name: &'source [u8], constant: bool) {
-        let chain = chain(name);
-        let outer = self.chains[chain];
-
-        self.locals.push(Local {
+        self.locals.declare(
             name,
-            constant,
-            depth: self.function.depth,
-            chain,
-            outer,
-        });
-
-        self.chains[chain] = self.locals.len() as u32;
+            Local {
+                constant,
+                depth: self.function.depth,
+            },
+        );
     }
 
-    fn resolve(&self, name: &[u8]) -> Option<&Local<'source>> {
-        let mut count = self.chains[chain(name)] as usize;
-
-        while let Some(index) = count.checked_sub(1) {
-            let local = &self.locals[index];
-
-            if local.name == name {
-                return Some(local);
-            }
-
-            count = local.outer as usize;
-        }
-
-        None
-    }
-
-    fn is_outside_type_function(&self, local: &Local<'_>) -> bool {
+    fn is_outside_type_function(&self, local: &Local) -> bool {
         local.depth < self.function.type_depth
     }
 }
@@ -250,16 +206,7 @@ impl<'source> Parser<'source> {
         (node.tag() == Tag::Name).then(|| self.text(node.tokens().start))
     }
 
-    fn resolve(&self, name: NodeIndex) -> Option<&Local<'source>> {
-        self.scopes.resolve(self.identifier(name)?)
+    fn resolve(&self, name: NodeIndex) -> Option<&Local> {
+        self.scopes.locals.resolve(self.identifier(name)?, |_| true)
     }
-}
-
-/// Returns the chain that holds locals called `name`.
-fn chain(name: &[u8]) -> usize {
-    let hash = name.iter().fold(0_u32, |hash, byte| {
-        (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
-    });
-
-    (hash ^ hash >> 15) as usize % CHAINS
 }
